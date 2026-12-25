@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    name: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Until P0-2 lands there is no manifest, and every step below is skipped.
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: System libraries
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
+      - name: Rust toolchain
+        if: hashFiles('Cargo.toml') != ''
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: hashFiles('Cargo.toml') != ''
+      - name: Format
+        if: hashFiles('Cargo.toml') != ''
+        run: cargo fmt --all --check
+      - name: Clippy
+        if: hashFiles('Cargo.toml') != ''
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        if: hashFiles('Cargo.toml') != ''
+        run: cargo test --workspace --locked
+
+  ui:
+    name: ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        if: hashFiles('package.json') != ''
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install
+        if: hashFiles('package.json') != ''
+        run: npm ci
+      - name: Typecheck
+        if: hashFiles('package.json') != ''
+        run: npm run typecheck
+      - name: Tests
+        if: hashFiles('package.json') != ''
+        run: npm test
+      - name: Build
+        if: hashFiles('package.json') != ''
+        run: npm run build
