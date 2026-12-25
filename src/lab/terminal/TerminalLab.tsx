@@ -4,24 +4,28 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import { core } from "../../core";
+import { inOrder } from "../inOrder";
 import { percentile, sleep, watchFrames } from "./measure";
 
 /**
  * Spike P0-6. `?lab=terminal` is a plain shell; adding `&file=<large text file>` runs the
- * measurements and leaves the results next to that file.
+ * measurements and leaves the results next to that file. `&order=1` checks whether fast
+ * typing arrives in order, with and without `inOrder`; the result is in `lab-report.json`.
  */
 export function TerminalLab() {
   const host = useRef<HTMLDivElement>(null);
   const [log, setLog] = useState<string[]>([]);
 
   useEffect(() => {
-    const file = new URLSearchParams(location.search).get("file");
+    const query = new URLSearchParams(location.search);
+    const file = query.get("file");
     const session = open(host.current!, 16, "webgl");
-    if (!file) return session.close;
+    if (!file && !query.has("order")) return session.close;
     // Strict mode mounts twice; measure once, on the mount that stays.
     const timer = setTimeout(async () => {
       session.close();
-      await measure(host.current!, file, (line) => setLog((log) => [...log, line]));
+      if (file) await measure(host.current!, file, (line) => setLog((log) => [...log, line]));
+      else await checkOrder(host.current!);
     }, 500);
     return () => {
       clearTimeout(timer);
@@ -40,6 +44,8 @@ export function TerminalLab() {
     </main>
   );
 }
+
+const typeNow = (data: string) => core.call({ cmd: "terminal_input", data });
 
 function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
   const term = new Terminal({ fontFamily: "Geist Mono Variable", fontSize: 13, scrollback: 5000 });
@@ -74,7 +80,7 @@ function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
       });
     },
   );
-  const type = (data: string) => core.call({ cmd: "terminal_input", data });
+  const type = inOrder(typeNow);
   term.onData((data) => void type(data).catch(() => {}));
   term.onResize(({ cols, rows }) => {
     core.call({ cmd: "terminal_resize", cols, rows }).catch(() => {});
@@ -95,6 +101,7 @@ function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
     renderer,
     stats,
     type,
+    tail: () => tail,
     drawn,
     /** The shell prints `__name__`; the command line itself does not contain that text. */
     marker: (name: string) => drawn(() => tail.includes(`__${name}__`)),
@@ -104,6 +111,28 @@ function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
       term.dispose();
     },
   };
+}
+
+/** Types 2,000 letters as fast as possible and compares them with what comes back. */
+async function checkOrder(host: HTMLElement) {
+  const sent = Array.from({ length: 2000 }, (_, i) => String.fromCharCode(97 + (i % 26)));
+  const results: object[] = [];
+  for (const type of [typeNow, typeNow, typeNow, undefined, undefined, undefined]) {
+    const shell = open(host, 16, "dom");
+    await sleep(1000);
+    // `cat` prints nothing; the letters come back because the terminal echoes them.
+    await shell.type(" stty -icanon; cat > /dev/null\r");
+    await sleep(500);
+    const start = performance.now();
+    await Promise.all(sent.map(type ?? shell.type));
+    const ms = Math.round(performance.now() - start);
+    await sleep(1000);
+    const seen = shell.tail().slice(-sent.length);
+    const wrong = sent.filter((letter, i) => letter !== seen[i]).length;
+    results.push({ in_order: !type, letters: seen.length, in_the_wrong_place: wrong, ms });
+    shell.close();
+  }
+  await core.call({ cmd: "lab_report", text: JSON.stringify(results) });
 }
 
 const say = (name: string) => `printf '__%s__\\n' ${name}\r`;

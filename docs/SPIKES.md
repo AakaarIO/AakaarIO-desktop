@@ -99,3 +99,8 @@ showed the latest; rendering real agent output will cost more.
 5. `rustix::process::getsid` must not be used to scan processes: it builds an invalid value for
    kernel threads. The core reads `/proc` instead.
 6. Automated tests must never use the person's own shell: start-up wizards there read input.
+7. **Fast input can arrive out of order.** Tauri runs calls at the same time, so they overtake
+   each other: of 2,000 letters sent without waiting, 0 to 95 landed in the wrong place (six
+   runs). Sending each one after the last is done gave 0 in three runs, at 0.2 ms per letter.
+   Terminal input, language servers and anything else where order matters must do this. The
+   lab uses `src/lab/inOrder.ts`; `?lab=terminal&order=1` repeats the test.
