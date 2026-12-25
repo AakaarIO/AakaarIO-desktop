@@ -1,0 +1,47 @@
+# The hardened profile. Models come only from an endpoint we control.
+- id: llm-pi-ai
+  config:
+    providers:
+      gateway-anthropic:
+        api: anthropic-messages
+        baseURL: http://127.0.0.1:8401
+        apiKeyEnv: SPIKE_TOKEN
+        models: [{ id: spike-a, contextWindow: 200000 }]
+      gateway-openai:
+        api: openai-completions
+        baseURL: http://127.0.0.1:8401/v1
+        apiKeyEnv: SPIKE_TOKEN
+        models: [{ id: spike-o, contextWindow: 200000 }]
+
+- id: acp
+  config: { provider: gateway-anthropic, model: spike-a }
+- id: agent-default-model
+  config: { provider: gateway-anthropic, model: spike-a }
+
+# Nothing is sent to DeepSeek.
+- id: session-telemetry-otel
+  disabled: true
+- id: session-log-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+  disabled: true
+
+# No fetching of web pages, private addresses or skills on its own.
+- id: tool-web
+  disabled: true
+- id: web-fetch-http
+  disabled: true
+- id: upstream-skills
+  disabled: true
+
+# Only the skills the host supplies.
+- id: skill-filesystem
+  config: { includeDefaultRoots: false, customSkillDirs: [/host/skills] }

@@ -1,0 +1,7 @@
+{
+  "name": "engine-spike",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4"
+  }
+}

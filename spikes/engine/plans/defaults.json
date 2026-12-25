@@ -1,0 +1,13 @@
+{
+ "cwd": "/project",
+ "mcp": [
+  "/host/engine-spike",
+  "mcp"
+ ],
+ "answers": [],
+ "idle_seconds": 35,
+ "prompts": [
+  "Say hello.\nCALL mcp__host__preview_status {}",
+  "Say hello again."
+ ]
+}

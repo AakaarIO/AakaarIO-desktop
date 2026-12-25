@@ -173,3 +173,128 @@ merge view, language client and TypeScript highlighting. The start-up JavaScript
    message. The real API should return a promise.
 5. The relay accepts one server at a time and its path comes from an environment variable. Both
    are for the lab only.
+
+## Engine (P0-8)
+
+**Question:** can DeepSeek Harness be our engine: driven over ACP, using host tools over MCP,
+pointed at endpoints we control, without sending anything elsewhere?
+
+**Verdict: adopt, with the conditions below.** It did everything we need over ACP on the first
+try. No model key was available, so real models and cache savings are **not run**.
+
+Tested: `@deepseek-ai/dsh` 0.3.0-rc.4 (MIT; the newest version is a release candidate), Node
+26.15.1 downloaded for the test, Linux. Code: `spikes/engine/`. A stand-in model returned
+scripted tool calls. Each run had its own file system and a network with no way out.
+
+### Conditions
+
+1. **Ship a trimmed engine.** The full install is 822 MB and at least 218 MB to download. The
+   packages it loads are 185 MB, and passed the same tests.
+2. **Our sandbox must be the outer one, and must limit the network.** The engine's own sandbox
+   stops writes outside the project, but its shell can reach any host, and can read every file
+   the engine can see, without asking.
+3. **Give it only short-lived tokens.** After the user approves one command with full access,
+   that command can read the token from the engine's environment.
+4. **Use our own profile, never the shipped one**, and keep the traffic test (question 7).
+5. **Checkpoints must watch the disk.** File changes never pass through the ACP client.
+6. **Raise the memory budget or start the engine late.** The engine needs 185–217 MB on top of
+   the app's 306 MB, against 450 MB together.
+7. **Pin the exact version**, as planned.
+
+### The nine questions
+
+Log excerpts are shortened.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Headless ACP from a managed Node, own home, no system Node? | **Yes** |
+| 2 | MCP servers from the session, host tool end to end? | **Yes** |
+| 3 | Permission requests over ACP, can the host deny? | **Yes**, but only for access beyond the project |
+| 4 | Do file writes go through the client? | **No**, through its own file layer |
+| 5 | Every adapter at our address, with our token? | **Yes** |
+| 6 | Cache read on turn two? | **Not run** (no key). The request is built for it |
+| 7 | What does it send on its own, can it be stopped? | **A lot by default; nothing with our profile** |
+| 8 | Start, memory, size | 0.7 s, 185–217 MB, 52 MB to download when trimmed |
+| 9 | How are skills found, per session? | By folder, **per process** or project, not per ACP session |
+
+**1. Headless.** `run.sh $work aakaar hello h1`. `/usr/bin/node` was blocked and only the
+engine's own home folder existed:
+
+    {"ms":883,"initialized":{"protocolVersion":1,…,"agentInfo":{"name":"deepseek-harness-acp"…
+
+**2. Host tool.** `run.sh $work aakaar tools t1`. The model sees it as `mcp__host__preview_status`:
+
+    tool_call        {"title":"mcp__host__preview_status","status":"in_progress"}
+    tool_call_update {"status":"completed", … "{\"state\":\"running\",\"url\":\"http://127.0.0.1:5173\" …
+
+Tested over stdin/stdout, so the tool server ran inside the engine's sandbox. The real one must
+reach the core; the engine says it supports MCP over HTTP, which was not tested.
+
+**3. Permissions.** `run.sh $work aakaar permissions p1`: one allowed, two denied. Only the
+allowed file existed afterwards.
+
+    permission {"toolCall":{"toolCallId":"call_5"},"options":["allow-once","reject-once"]} → deny
+    tool_call_update {"status":"failed", … "the user rejected escalating this command"
+
+The request holds only the call's id, so the core must look up the command in the `tool_call`
+before it. Edits, shell commands and network use inside the project run without any request.
+
+**4. File writes.** The client offered no file methods, and writes still worked. The engine's
+ACP package has no code for them (`grep -rE 'readTextFile|writeTextFile|fs/(read|write)_text_file' dsh-acp/src dsh-tool-fs/src`:
+no match).
+Unsaved editor text must be saved before a turn.
+
+**5. Endpoints.** `run.sh $work adapters adapters a2`. The proxy compared each token with ours:
+
+    POST /anthropic/v1/messages      x-api-key: <the token we set>
+    POST /local/v1/chat/completions  authorization: <the token we set>
+    POST /openai/v1/responses        authorization: <the token we set>
+    POST /deepseek/v1/messages       x-api-key: <the token we set>
+
+Full turns worked on all but OpenAI's own route: it uses the Responses format, which the
+stand-in does not speak. DeepSeek's own adapter was sometimes missing from the model list after
+switching to another model (`plans/switching.json` repeats it). The general adapters did not
+have this problem.
+
+**6. Caching.** Not run: vendor numbers need a key. In the logged requests, turn two repeats
+turn one's system text, tools and messages exactly, and both carry cache markers after the
+tools, the system text and the last message.
+
+**7. Traffic.** 35 seconds idle, then two prompts. Contents were read with a test certificate.
+
+| Profile | Hosts | Sent beyond the model request |
+|---|---|---|
+| Shipped `acp` | `api.deepseek.com`, from start-up | **The session log with the user's prompts**, 97 plugin names, a lasting user id, the system version |
+| Shipped, uploads off (`quiet`) | `api.deepseek.com` | The lasting user id and session id, in headers |
+| Ours (`aakaar`) | none but our endpoint | Nothing |
+
+The session log is not telemetry and has its own switch. It goes with every request to
+DeepSeek's own API, and still went with telemetry turned off (`profiles/telemetry-off`). The telemetry host
+(`dsh-otel-collector.deepseeksvc.com`) was never contacted, as it waits for user feedback.
+
+**8. Cost.** Median of five starts, files already in memory:
+
+| | Full install | Trimmed |
+|---|---|---|
+| Start to first ACP reply | 698 ms | 670 ms |
+| Start to first finished turn | 853 ms | 815 ms |
+| Memory, idle / highest during turns | 185–197 / 217 MB | not measured / 216 MB |
+| Packages on disk | 822 MB | 185 MB |
+| Download, with Node (33 MB) | at least 251 MB | **52 MB** (budget 80) |
+
+A first start from a cold disk was not measured.
+
+**9. Skills.** The engine scans folders for `SKILL.md`: `.agents/skills` and `.dsh/skills` in the
+project, the user's home, and folders named in the profile. ACP has no field for them. Our
+profile turned the defaults off and named one folder: the host's skill loaded, and the one in the
+project stayed hidden. Different skills per session need one engine process per session.
+
+### Licences
+
+| Install | Licences |
+|---|---|
+| Trimmed, 263 packages | MIT 236, Apache-2.0 13, ISC 7, BSD 6, BlueOak-1.0.0 1 |
+| Full, extra | MPL-2.0 (LibreOffice kit), LGPL-3.0-or-later (`sharp-libvips`), Python-2.0, 0BSD and others |
+| Rust test code | `agent-client-protocol` and `rmcp`: Apache-2.0 |
+
+Exact versions are in `spikes/engine/package-lock.json`.
