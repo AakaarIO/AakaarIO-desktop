@@ -2,7 +2,7 @@
 
 **Status:** plan v1, 2026-12-25. Extends [Architecture](ARCHITECTURE.md) sections 6–8 and replaces
 them where they differ.
-**Links:** → [Roadmap](ROADMAP.md) · [Phase 0 cards](tasks/phase-0.md) (P0-8 tests this plan) · [Worker prompt](WORKER_PROMPT.md)
+**Links:** → [Roadmap](ROADMAP.md) · [Phase 0 cards](tasks/phase-0.md) (P0-8 tested this plan: [Spike notes](SPIKES.md)) · [Worker prompt](WORKER_PROMPT.md)
 
 ## 1. The calls
 
@@ -13,10 +13,12 @@ them where they differ.
 | A3 | **Host tools reach the engine as an MCP server** run by the core | Tools are written once in Rust and work with any engine that speaks MCP |
 | A4 | **Planning follows the Antigravity pattern, built by us:** plan → approve → execute → verify, with three artifacts | The Antigravity app is closed; its SDK is an alpha binary tied to Google's agent. The pattern is what is good, and it matches Bolt's stage gates |
 | A5 | **Work is tasks inside flows.** A small flow engine in the core: deterministic outside, agentic inside each step | LangGraph's ideas (state graph, checkpoint per node, pause for a human, resume) without a Python runtime on the customer's machine |
-| A6 | **Skills are folders, selected per task** by segment and category, loaded on demand | Hundreds of skills must cost almost nothing in context |
+| A6 | **Skills are folders, selected per task** by segment and category, loaded on demand. The engine takes skill folders per process, not per session (measured), so the core builds one folder of the chosen skills and starts one engine process for the session (A11) | Hundreds of skills must cost almost nothing in context |
 | A7 | **The gateway forwards each vendor's own protocol** and swaps in our keys | Keeps every vendor's caching, thinking and tool features. Replaces decision D10 |
 | A8 | **One model per session; cheaper models work as subagents or separate flow steps** | Caches are per model. Switching mid-session throws the cache away |
 | A9 | **Every cost or quality technique must win on our eval set before it ships** | "Cheaper per request" often costs more per finished task |
+| A10 | **No credential enters the sandbox.** The engine talks to a model proxy inside the core and holds only a placeholder; the core adds the real token (gateway, the user's own key, or none for a local server) | Added after Phase 0: a command the user approves with full access can read the engine's environment. It also makes the proxy the only way out, so "contacts no other host" is enforced, not just tested |
+| A11 | **One engine process per session, one session at a time by default** | Added after Phase 0: skills and profile are fixed per process; a process costs about 0.7 s to start and 194–228 MB |
 
 ## 2. Engine: `dsh` behind a seam
 
@@ -33,26 +35,46 @@ OpenAI-compatible endpoint), durable sessions, a headless mode and an ACP mode.
 
 **How we run it**
 
-- Started and stopped by the core's process supervisor, through `Sandbox::spawn`, so the whole
-  engine can only write inside the project. Its own sandbox is a second layer, not the one we trust.
-- Uses the Node runtime the app already downloads for projects (D7). Started when the first
-  session opens; stopped when idle.
+- Started and stopped by the core's process supervisor, through `Sandbox::spawn`. Our sandbox
+  is the outer one: the project is the only writable place and the core's proxy the only
+  reachable address. The engine's own sandbox is a second layer, not the one we trust
+  (measured: its shell can reach any host and read any file the engine can see).
+- Uses the Node runtime the app already downloads for projects (D7). One process per session
+  (A11), started when the session opens (0.7 s to the first reply, measured) and stopped after
+  five idle minutes.
+- **A trimmed build.** The full install is 822 MB; the packages it actually loads are 185 MB
+  and 52 MB to download with Node. A build step produces the trimmed engine from the lockfile,
+  and the same tests run against it.
 - Its own home folder per app install; one profile, `aakaar`, checked into this repo as config.
-- Pinned to an exact version and lockfile. Upgrades are a task card with the eval set as the gate.
+  The spike's profile is a list of things switched off on top of the shipped one, so a new
+  engine version can add an uploader we have not switched off. The network sandbox is the
+  guarantee; the traffic test in CI is the alarm. If the engine accepts a profile written as
+  a list of what is *on*, we use that.
+- Pinned to an exact version and lockfile (the spike used `0.3.0-rc.4`, a release candidate).
+  Upgrades are a task card with the eval set and the traffic test as the gate.
 - The core is the ACP client: session updates become rows in our event log; permission
-  requests go to our permission rules and UI.
+  requests go to our permission rules and UI. A request carries only the call's id, so the
+  core looks the command up in the tool call before it.
+- **File changes never pass through ACP** (measured). Checkpoints therefore snapshot the disk:
+  before each turn and after each finished tool call. Unsaved editor text is saved before a
+  turn starts.
+- **Host tools** reach the engine over MCP on stdin/stdout, the path the spike tested: the
+  engine starts a small bridge (a subcommand of our own binary) that connects to the core.
+  MCP over HTTP is untested and not needed.
 
 **Hardening, required before any customer build**
 
 | Default in `dsh` | What we do |
 |---|---|
-| Session upload to DeepSeek (`FEEDBACK_ONLY`) and a session-log contributor are on | Off. A test captures the engine's network traffic and fails on any host that is not the gateway or a model server the user chose |
+| The session log, with the user's prompts, goes to DeepSeek with every request to its API. It is separate from telemetry and still went with telemetry off (measured). A lasting user id and the plugin list go too | All off in our profile, and DeepSeek's own adapters are not loaded. Measured: with our profile the engine contacted nothing but our endpoint. A test captures the engine's traffic and fails on any other host |
 | Web fetch can reach loopback and private addresses without asking | Disabled or routed through our permission rules |
 | Web UI, plugin manager, plugin discovery | Not in our profile |
 | Approvals handled by its UI | Ours, over ACP |
-| Credentials in its own file | Short-lived gateway token passed by the core; nothing long-lived on disk outside the OS keychain |
+| Credentials in its own file or environment | A placeholder only. The core's model proxy adds the real token (A10); nothing long-lived on disk outside the OS keychain |
+| Its shell can use the network freely | Our sandbox: no route to anything but the core's proxy |
 
-**Exit plan.** If the P0-8 spike or a later upgrade shows `dsh` is not workable, the seam stays
+**Exit plan.** P0-8's verdict was "adopt, with conditions"; the conditions are the points
+above. If a later upgrade shows `dsh` is not workable, the seam stays
 and the engine changes: another ACP agent, or the small Rust loop described in the first
 version of this plan. Tests use a `ScriptedEngine` that speaks ACP, so nothing above the seam
 depends on `dsh`.
@@ -165,6 +187,9 @@ it passes the same evals.
 /api/v1/gateway/sarvam/…      → Sarvam (OpenAI-compatible)
 ```
 
+The engine's OpenAI adapter speaks the Responses format (`/v1/responses`), so the OpenAI route
+must pass that through, not only chat completions (measured in P0-8).
+
 It authenticates the desktop token, replaces it with our vendor key, applies guardrails and
 rate limits, streams bytes through unchanged, reads the vendor's usage numbers (including
 cache reads and writes) and settles credits in ACE. Vendor keys never leave the server.
@@ -241,15 +266,22 @@ Embeddings and reranking are optional layers over full-text search, never a requ
 | Fine-tuning now | No data yet; evals first |
 | Our own loop first | A1. It stays the fallback |
 
-## 11. What the P0-8 spike must answer
+## 11. What the P0-8 spike answered
 
-1. Does `dsh` run headless in ACP mode from a managed Node, with its own home, with no system Node?
-2. Does it accept MCP servers from the ACP session, and call a host tool end to end?
-3. Do permission requests arrive over ACP, and can the host deny one?
-4. Do file writes go through the client (ACP file methods) or through its own sandboxed
-   filesystem? Either works; we need to know which, for checkpoints and unsaved buffers.
-5. Can each built-in adapter be pointed at a base URL we control, with a token we supply?
-6. With a real key: is there a cache read on turn two? If not, where is the prefix changing?
-7. What does it send to the network on its own, and do the documented settings stop it?
-8. Start time, memory at idle and during a turn, size on disk.
-9. How skills are discovered and loaded, and whether a per-session skill folder works.
+Evidence is in [Spike notes](SPIKES.md), "Engine". Tested with a stand-in model on Linux.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Headless ACP from a managed Node, own home, no system Node? | Yes |
+| 2 | MCP servers from the session, a host tool end to end? | Yes, over stdin/stdout |
+| 3 | Permission requests over ACP, can the host deny? | Yes, but only for access beyond the project |
+| 4 | Do file writes go through the client? | No, through its own file layer |
+| 5 | Every adapter at our address with our token? | Yes |
+| 6 | Cache read on turn two? | **Not run: no model key.** The requests are built for it |
+| 7 | What does it send on its own, can it be stopped? | A lot by default; nothing with our profile |
+| 8 | Start, memory, size | 0.7 s, 194–228 MB, 52 MB to download when trimmed |
+| 9 | Skills per session? | Per process or project, not per session |
+
+**Still open, for the first Phase 3 cards:** question 6 with a real key for each vendor; a
+start from a cold disk; whether the engine can ask before every change (for Ask mode);
+whether a profile can list what is on instead of what is off; real models end to end.
