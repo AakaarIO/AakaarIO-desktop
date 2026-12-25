@@ -64,3 +64,30 @@ jobs:
       - name: Build
         if: hashFiles('package.json') != ''
         run: npm run build
+
+  budgets:
+    name: budgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev xvfb
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install
+        run: npm ci
+      # Fails when a size is over its budget. Times and memory are only recorded.
+      - name: Measure
+        run: |
+          set -o pipefail
+          xvfb-run -a python3 scripts/baseline.py | tee baseline.txt
+          sed -n '/^| Metric/,$p' baseline.txt >> "$GITHUB_STEP_SUMMARY"

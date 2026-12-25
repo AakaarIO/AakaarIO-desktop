@@ -298,3 +298,34 @@ project stayed hidden. Different skills per session need one engine process per 
 | Rust test code | `agent-client-protocol` and `rmcp`: Apache-2.0 |
 
 Exact versions are in `spikes/engine/package-lock.json`.
+
+## Baselines (P0-7)
+
+`python3 scripts/baseline.py` builds the app and prints this table. CI runs it in the `budgets`
+job and fails when a size is over budget; times and memory are only recorded.
+
+| Metric | Linux, 2026-12-26 | Budget | |
+|---|---|---|---|
+| Release binary | 8.0 MB | 30 MB (the installer's) | ok |
+| Installer (deb) | 3.6 MB | 30 MB | ok |
+| Initial JavaScript, gzipped | 46.5 KB | 300 KB | ok |
+| Lazy JavaScript, gzipped | none yet (lab screens: about 312 KB) | – | |
+| First paint, cold | 545–660 ms | 1,000 ms | ok |
+| First paint, warm | 309–365 ms | 400 ms | ok |
+| Memory after 10 s idle, empty window | **285–319 MB** | 250 MB | **over** |
+
+Times are medians of five starts, in three runs. They come from a lab build: the same app, plus
+an observer that reports the first paint.
+
+- **Cold is not a start after boot.** The script drops the app's files from the disk cache, but
+  parts that other programs use stay. Each cold start read 70–142 MB from disk. The very first
+  start of a new build took **1,104 ms** once, which is over the budget.
+- **Most of the memory is WebKitGTK, not our code.** The window is almost empty, so real screens
+  will add to it.
+- This table counts 1 MB as 1,000,000 bytes. Memory in the sections above is in MiB, which gives
+  numbers about 5% lower: 306 there is 321 here. The engine's 185–217 is 194–228 here, so app
+  and engine together need about 480–550 MB, against 450.
+- **Without a graphics card it is slower.** One run on an X11 display with software rendering, as
+  on a CI runner: cold 623 ms, warm 429 ms (over), memory 379 MB (over).
+- The script is for Linux only. The CI job itself has **not run** yet: GitHub refuses to start
+  jobs because of a billing problem.
