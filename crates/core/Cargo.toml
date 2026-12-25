@@ -1,0 +1,21 @@
+[package]
+name = "aakaar-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aakaar-protocol.workspace = true
+directories = "=6.0.0"
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+serde_json = "1.0.157"
+thiserror = "=2.0.24"
+tokio = { version = "=1.55.0", features = ["rt", "time", "macros", "sync"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+tokio = { version = "=1.55.0", features = ["test-util"] }

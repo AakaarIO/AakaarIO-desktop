@@ -1,0 +1,42 @@
+/* Copied from design-kit/08-THEME-DARK-DEVTOOL.md in the website repo; owned here now.
+   Only the tokens an app window needs: the marketing display scale is left out. */
+:root {
+  color-scheme: dark;
+
+  --font-body: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-2xs: 12px;
+  --fs-xs: 13px;
+  --fs-sm: 14px;
+  --fs-base: 16px;
+  --fs-lg: 18px;
+
+  --c-bg: #000000;
+  --c-surface: #131418;
+  --c-surface-muted: rgba(255, 255, 255, 0.03);
+  --c-ink: #ededed;
+  --c-ink-strong: #ffffff;
+  --c-muted: #a0a0a8;
+  --c-line: rgba(255, 255, 255, 0.08);
+  --c-line-strong: rgba(255, 255, 255, 0.14);
+  /* The kit is monochrome by default; Architecture section 10 sets the orange accent. */
+  --c-accent: #ff6b00;
+  --c-accent-ink: #000000;
+  --c-signal: #3ddc97;
+  --c-danger: #ff6369;
+  --focus-ring: 0 0 0 2px var(--c-bg), 0 0 0 4px rgba(255, 255, 255, 0.9);
+
+  --radius-xs: 4px;
+  --radius-sm: 5px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+
+  --shadow-card: 0 20px 60px 0 rgba(0, 0, 0, 0.5), inset 0 1px 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-inset: inset 0 1px 1px 0 rgba(255, 255, 255, 0.07);
+
+  --dur-instant: 150ms;
+  --dur-fast: 200ms;
+  --dur-base: 300ms;
+}

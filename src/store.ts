@@ -1,0 +1,24 @@
+import { create } from "zustand";
+import type { AppInfo } from "./core/bindings";
+import type { CoreClient } from "./core/client";
+
+interface AppState {
+  info: AppInfo | null;
+  tick: number;
+  error: string | null;
+  /** Loads app info and follows the tick. Returns a function that disconnects. */
+  connect: (core: CoreClient) => () => void;
+}
+
+export const useApp = create<AppState>()((set) => ({
+  info: null,
+  tick: 0,
+  error: null,
+  connect(core) {
+    core.call({ cmd: "app_info" }).then(
+      (info) => set({ info, error: null }),
+      (error) => set({ error: String(error) }),
+    );
+    return core.subscribe("tick", ({ count }) => set({ tick: count }));
+  },
+}));
