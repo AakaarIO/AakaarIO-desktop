@@ -1,6 +1,7 @@
 //! The headless core. The Tauri window and the CLI are both thin clients of [`Core`].
 
 mod db;
+mod lsp;
 mod preview;
 mod sandbox;
 mod terminal;
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aakaar_protocol::{AppInfo, LabEvent, PreviewStarted, Request, Stream, Tick};
+use lsp::LanguageServer;
 use serde_json::Value;
 use terminal::Terminal;
 use tokio::task::JoinHandle;
@@ -22,6 +24,8 @@ pub enum Error {
     DatabaseTooNew { found: u32, supported: u32 },
     #[error("no terminal is open")]
     NoTerminal,
+    #[error("no language server is running")]
+    NoLanguageServer,
     #[error("database: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("{0}")]
@@ -36,6 +40,7 @@ pub struct Core {
     preview: Mutex<Option<preview::PreviewProxy>>,
     /// The subscription owns the terminal; this only finds it for input.
     terminal: Mutex<Weak<Terminal>>,
+    language_server: Mutex<Weak<LanguageServer>>,
 }
 
 /// What a stream sends. Bytes stay bytes: as JSON they would be several times larger.
@@ -65,6 +70,7 @@ impl Core {
             db: Mutex::new(db),
             preview: Mutex::default(),
             terminal: Mutex::default(),
+            language_server: Mutex::default(),
         })
     }
 
@@ -84,6 +90,13 @@ impl Core {
             }
             Request::TerminalAck { bytes } => {
                 serde_json::json!(self.terminal()?.acknowledge(bytes as usize))
+            }
+            Request::LspSend { message } => {
+                let server = lock(&self.language_server).upgrade();
+                serde_json::json!(server.ok_or(Error::NoLanguageServer)?.send(&message)?)
+            }
+            Request::LabReport { text } => {
+                serde_json::json!(std::fs::write(self.data_dir.join("lab-report.json"), text)?)
             }
         })
     }
@@ -116,6 +129,13 @@ impl Core {
                 let terminal = Arc::new(terminal);
                 *lock(&self.terminal) = Arc::downgrade(&terminal);
                 Subscription::Terminal(terminal)
+            }
+            Stream::Lsp { root } => {
+                let command = LanguageServer::lab_command(Path::new(&root))?;
+                let forward = move |message| send(Event::Json(Value::String(message)));
+                let server = Arc::new(LanguageServer::start(command, forward)?);
+                *lock(&self.language_server) = Arc::downgrade(&server);
+                Subscription::LanguageServer(server)
             }
             Stream::LabEvents {
                 per_second,
@@ -162,6 +182,8 @@ pub enum Subscription {
     Task(JoinHandle<()>),
     #[allow(private_interfaces)]
     Terminal(Arc<Terminal>),
+    #[allow(private_interfaces)]
+    LanguageServer(Arc<LanguageServer>),
 }
 
 impl Drop for Subscription {

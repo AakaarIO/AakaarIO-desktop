@@ -1,10 +1,17 @@
 import "./errors"; // First, so that it also catches errors while the others load.
+import { lazy } from "react";
 import { PreviewLab } from "./preview/PreviewLab";
 import { TerminalLab } from "./terminal/TerminalLab";
+
+// Loaded on demand, so that its size can be read from the build output.
+const EditorLab = lazy(() =>
+  import("./editor/EditorLab").then((module) => ({ default: module.EditorLab })),
+);
 
 /** Spike screens, opened with `?lab=<name>`. Not in normal production builds. */
 export default function Lab({ name }: { name: string }) {
   if (name === "preview") return <PreviewLab />;
   if (name === "terminal") return <TerminalLab />;
+  if (name === "editor") return <EditorLab />;
   return <p className="p-6">No lab screen called “{name}”.</p>;
 }

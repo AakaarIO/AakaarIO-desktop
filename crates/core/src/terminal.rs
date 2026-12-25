@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize};
 
-use crate::sandbox::{Profile, PtyProcess, Sandbox};
+use crate::sandbox::{Profile, Sandbox, SandboxedProcess, Stdio};
 
 /// Bytes read from the shell but not yet acknowledged by the UI.
 const WINDOW: usize = 1024 * 1024;
@@ -50,7 +50,7 @@ impl Shared {
 }
 
 pub struct Terminal {
-    process: Mutex<PtyProcess>,
+    process: Mutex<SandboxedProcess>,
     shared: Arc<Shared>,
 }
 
@@ -81,7 +81,7 @@ impl Terminal {
         frame: Duration,
         send: impl Fn(Vec<u8>) + Send + 'static,
     ) -> std::io::Result<Self> {
-        let mut process = Sandbox::spawn(Profile::UserShell, command, size)?;
+        let mut process = Sandbox::spawn(Profile::UserShell, command, Stdio::Pty(size))?;
         let shared = Arc::<Shared>::default();
         if let Some(reader) = process.reader.take() {
             let shared = shared.clone();
@@ -102,8 +102,12 @@ impl Terminal {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()> {
-        let resized = self.process().master.resize(size(cols, rows));
-        resized.map_err(|error| std::io::Error::other(error.to_string()))
+        match &self.process().pty {
+            Some(pty) => pty
+                .resize(size(cols, rows))
+                .map_err(|error| std::io::Error::other(error.to_string())),
+            None => Ok(()),
+        }
     }
 
     pub fn acknowledge(&self, bytes: usize) {
@@ -111,7 +115,7 @@ impl Terminal {
             .update(|state| state.in_flight = state.in_flight.saturating_sub(bytes));
     }
 
-    fn process(&self) -> MutexGuard<'_, PtyProcess> {
+    fn process(&self) -> MutexGuard<'_, SandboxedProcess> {
         self.process.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -163,7 +167,7 @@ fn send_frames(shared: &Shared, frame: Duration, send: impl Fn(Vec<u8>)) {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use crate::sandbox::session_members;
+    use crate::sandbox::family_of;
     use std::sync::mpsc::{Receiver, channel};
 
     fn open(script: &str) -> (Terminal, Receiver<Vec<u8>>) {
@@ -222,10 +226,10 @@ mod tests {
         let (terminal, rx) = open(script);
         read_until(&rx, "ready");
         let session = terminal.process().id().unwrap();
-        assert!(session_members(session).len() >= 4);
+        assert!(family_of(session).len() >= 4);
         drop(terminal);
         let deadline = Instant::now() + Duration::from_secs(3);
-        while !session_members(session).is_empty() {
+        while !family_of(session).is_empty() {
             assert!(Instant::now() < deadline, "children survived");
             std::thread::sleep(Duration::from_millis(50));
         }

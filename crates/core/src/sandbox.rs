@@ -10,25 +10,59 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 pub enum Profile {
     /// The user's own shell: never restricted, never used by the agent.
     UserShell,
+    /// Reads the project and its dependencies.
+    LanguageServer,
+}
+
+pub enum Stdio {
+    /// A new pseudo-terminal; the process leads its own session.
+    Pty(PtySize),
+    /// Plain pipes, with stderr passed on; the process leads its own group.
+    Pipes,
 }
 
 pub struct Sandbox;
 
 impl Sandbox {
-    /// Starts a process on a new pseudo-terminal, as the leader of its own session.
     pub fn spawn(
         _profile: Profile,
         command: CommandBuilder,
-        size: PtySize,
-    ) -> io::Result<PtyProcess> {
-        let pty = native_pty_system().openpty(size).map_err(other)?;
-        let child = pty.slave.spawn_command(command).map_err(other)?;
-        Ok(PtyProcess {
-            reader: Some(pty.master.try_clone_reader().map_err(other)?),
-            writer: pty.master.take_writer().map_err(other)?,
-            master: pty.master,
-            child: Some(child),
-        })
+        stdio: Stdio,
+    ) -> io::Result<SandboxedProcess> {
+        match stdio {
+            Stdio::Pty(size) => {
+                let pty = native_pty_system().openpty(size).map_err(other)?;
+                let child = pty.slave.spawn_command(command).map_err(other)?;
+                Ok(SandboxedProcess {
+                    reader: Some(pty.master.try_clone_reader().map_err(other)?),
+                    writer: pty.master.take_writer().map_err(other)?,
+                    pty: Some(pty.master),
+                    child: Some(child),
+                })
+            }
+            Stdio::Pipes => {
+                let mut argv = command.get_argv().iter();
+                let program = argv.next().ok_or_else(|| other("no program to start"))?;
+                let mut plain = std::process::Command::new(program);
+                plain.args(argv).envs(command.iter_extra_env_as_str());
+                plain.stdin(std::process::Stdio::piped());
+                plain.stdout(std::process::Stdio::piped());
+                if let Some(dir) = command.get_cwd() {
+                    plain.current_dir(dir);
+                }
+                #[cfg(unix)]
+                std::os::unix::process::CommandExt::process_group(&mut plain, 0);
+                let mut child = plain.spawn()?;
+                let stdin = child.stdin.take().ok_or_else(|| other("no stdin"))?;
+                let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
+                Ok(SandboxedProcess {
+                    reader: Some(Box::new(stdout)),
+                    writer: Box::new(stdin),
+                    pty: None,
+                    child: Some(Box::new(child)),
+                })
+            }
+        }
     }
 }
 
@@ -36,22 +70,22 @@ fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
-/// Dropping this ends the process and everything else in its session.
-pub struct PtyProcess {
+/// Dropping this ends the process and everything else in its session or group.
+pub struct SandboxedProcess {
     pub reader: Option<Box<dyn Read + Send>>,
     pub writer: Box<dyn Write + Send>,
-    pub master: Box<dyn MasterPty + Send>,
+    pub pty: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
 }
 
-impl PtyProcess {
+impl SandboxedProcess {
     #[cfg(test)]
     pub fn id(&self) -> Option<u32> {
         self.child.as_ref().and_then(|child| child.process_id())
     }
 }
 
-impl Drop for PtyProcess {
+impl Drop for SandboxedProcess {
     fn drop(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
@@ -61,10 +95,10 @@ impl Drop for PtyProcess {
             #[cfg(target_os = "linux")]
             if let Some(leader) = child.process_id() {
                 use rustix::process::Signal;
-                // Jobs have their own process groups, so signal the session, not one group.
-                signal_session(leader, Signal::HUP);
+                // A shell's jobs have their own groups, so one group is not enough.
+                signal_family(leader, Signal::HUP);
                 std::thread::sleep(std::time::Duration::from_millis(300));
-                signal_session(leader, Signal::KILL);
+                signal_family(leader, Signal::KILL);
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -73,28 +107,29 @@ impl Drop for PtyProcess {
 }
 
 #[cfg(target_os = "linux")]
-fn signal_session(leader: u32, signal: rustix::process::Signal) {
-    for pid in session_members(leader) {
+fn signal_family(leader: u32, signal: rustix::process::Signal) {
+    for pid in family_of(leader) {
         let _ = rustix::process::kill_process(pid, signal);
     }
 }
 
+/// Every process in the session or the process group that `leader` started.
 /// Reads `/proc` instead of calling rustix's `getsid`, which is unsound for kernel threads:
 /// their session is 0 and it builds a non-zero type from that.
 #[cfg(target_os = "linux")]
-pub fn session_members(leader: u32) -> Vec<rustix::process::Pid> {
-    let in_session = |pid: &i32| {
+pub fn family_of(leader: u32) -> Vec<rustix::process::Pid> {
+    let leader = leader.to_string();
+    let belongs = |pid: &i32| {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         // "pid (name) state parent group session …", and the name may contain anything.
-        let session = stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(3));
-        session == Some(leader.to_string().as_str())
+        let fields = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+        let mut group_and_session = fields.split_whitespace().skip(2).take(2);
+        group_and_session.any(|id| id == leader)
     };
     let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
     entries
         .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .filter(in_session)
+        .filter(belongs)
         .filter_map(rustix::process::Pid::from_raw)
         .collect()
 }

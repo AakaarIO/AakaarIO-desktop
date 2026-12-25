@@ -30,6 +30,14 @@ pub enum Request {
     TerminalAck {
         bytes: u32,
     },
+    /// Lab (P0-5): one message to the most recently started language server.
+    LspSend {
+        message: String,
+    },
+    /// Lab: leaves measurements in `lab-report.json` in the data folder.
+    LabReport {
+        text: String,
+    },
 }
 
 /// Command name to result type. Exists only for the bindings.
@@ -40,6 +48,8 @@ pub struct Commands {
     pub terminal_input: (),
     pub terminal_resize: (),
     pub terminal_ack: (),
+    pub lsp_send: (),
+    pub lab_report: (),
 }
 
 /// An event stream the UI can subscribe to, and its arguments.
@@ -52,6 +62,10 @@ pub enum Stream {
         cols: u16,
         rows: u16,
         frame_ms: u32,
+    },
+    /// Lab (P0-5): starts a language server for a folder. Each event is one message.
+    Lsp {
+        root: String,
     },
     /// Lab (P0-6): synthetic agent events, batched into frames; 0 sends each one alone.
     LabEvents {
@@ -66,6 +80,7 @@ pub struct Streams {
     pub tick: Tick,
     #[ts(type = "ArrayBuffer")]
     pub terminal: Vec<u8>,
+    pub lsp: String,
     pub lab_events: Vec<LabEvent>,
 }
 

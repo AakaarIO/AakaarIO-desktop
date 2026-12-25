@@ -104,3 +104,72 @@ showed the latest; rendering real agent output will cost more.
    runs). Sending each one after the last is done gave 0 in three runs, at 0.2 ms per letter.
    Terminal input, language servers and anything else where order matters must do this. The
    lab uses `src/lab/inOrder.ts`; `?lab=terminal&order=1` repeats the test.
+
+## Editor (P0-5)
+
+**Question:** is CodeMirror 6 fast enough on WebKitGTK, and does a language server work through
+the core?
+
+**Answer: keep CodeMirror 6, but it misses the typing budget.** Everything else works,
+including the first-party language client. The budget is "every frame under 16 ms" while typing
+in a 50,000-line file. We measured 21–23 ms for a typical key and 59 ms for the worst.
+
+Release build, 75 Hz screen, dense TypeScript, two runs. "Key" is all the work in the frame
+that handles one key: script, layout and paint.
+
+| File | Load | Key, median / p95 / worst | Frames per second while typing | Slowest frame, scrolling / jumping |
+|---|---|---|---|---|
+| 50,000 lines (budget: 16 ms) | 79–86 ms | **21–23 / 35–36 / 59 ms** | 49–51 | 35–42 / 37–48 ms |
+| 5 MB, 113,567 lines | 35–44 ms | 27 / 41–51 / 59–62 ms | 47 | 34–36 / 37–43 ms |
+| 5 MB on one line | 27–44 ms | 26 / 30 / 41–53 ms | 48–49 | 31–40 / 15–16 ms |
+
+### Why typing misses the budget
+
+Key time in ms, median / worst, with parts of the editor left out (one run each):
+
+| Setup | 200 lines | 50,000 lines | 50,000 lines in Chromium |
+|---|---|---|---|
+| Full editor | 18 / 27 | 21 / 64 | 16.5 / 37 |
+| Without the language | 12 / 18 | 11 / 19 | 7 / 10 |
+| Bare editor with the language | 15 / 26 | 18 / 55 | 16 / 30 |
+| Bare editor | 9 / 14 | 8 / 13 | 6 / 9 |
+
+- **It is the syntax highlighting, not the size of the file.** A 200-line file is nearly as slow.
+- **It is not mainly WebKit.** Chromium on the same machine is also over 16 ms.
+- **One cause is fixed.** WebKitGTK has no `requestIdleCallback`, so CodeMirror parsed in blocks
+  of 100 ms and the worst key took 126–131 ms. `src/lab/editor/idle.ts` supplies it.
+
+**Proposal for the budget:** median under 25 ms and worst under 60 ms per key, then tighten it
+in Phase 1 by trying a lighter highlighter, or parsing in a worker. No other editor was tested.
+
+### Language server
+
+| Step, `typescript-language-server` 6.1.0 with TypeScript 6.0.3 | Time |
+|---|---|
+| Open the file until the first mistake is underlined | 621–694 ms |
+| Fix the mistake until the underline is gone | 388–399 ms |
+| Pointer on a name until the hover shows (includes CodeMirror's own 300 ms wait) | 313–331 ms |
+
+Closing the window ended the server and its helpers.
+
+### Size
+
+The editor chunk is 200 KB gzipped (599 KB raw) and loads on demand. It holds the editor,
+merge view, language client and TypeScript highlighting. The start-up JavaScript stays at 47 KB.
+
+### What to know before Phase 1
+
+1. **Projects on TypeScript 7 need a different server.** It has no `tsserver`, so
+   `typescript-language-server` refuses to start with it alone. TypeScript 7 has its own
+   (`tsc --lsp --stdio`), which answered a hover in 78 ms instead of about 850. But it reports
+   mistakes only when asked, and CodeMirror's client never asks. We would write that part, or
+   ship TypeScript 6 for the editor.
+2. **Each editor lives in a shadow root.** There CodeMirror's styles pass our CSP; in the page
+   itself they would be blocked. Real key presses work: typing, bracket closing, indent,
+   selection, undo.
+3. **CodeMirror underlines mistakes with a `data:` image, which the CSP blocks.** We draw the
+   line with CSS instead. Other icons in its lint package may need the same.
+4. **`subscribe` does not tell the UI when a stream is ready**, so the lab retries the first
+   message. The real API should return a promise.
+5. The relay accepts one server at a time and its path comes from an environment variable. Both
+   are for the lab only.
