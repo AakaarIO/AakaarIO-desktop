@@ -12,6 +12,7 @@
     "typecheck": "tsc",
     "test": "vitest run",
     "bindings": "cargo run --quiet -p aakaar-protocol --example bindings",
+    "e2e": "cargo build --locked -p aakaar-cli && playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
