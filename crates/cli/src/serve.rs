@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use aakaar_core::{Core, Error, Subscription};
+use aakaar_core::{Core, Error, Event, Subscription};
 use aakaar_protocol::{Request, Stream};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::handshake::server::{
@@ -67,21 +67,21 @@ async fn connection(core: &Core, tcp: TcpStream, token: &str) -> Result<(), tung
 
     // Dropping this map when the connection ends stops every stream it started.
     let mut subscriptions: HashMap<u32, Subscription> = HashMap::new();
-    let (events, mut outbox) = mpsc::unbounded_channel::<Value>();
+    let (events, mut outbox) = mpsc::unbounded_channel::<Message>();
     loop {
         let reply = tokio::select! {
             Some(event) = outbox.recv() => Some(event),
             message = socket.next() => match message.transpose()? {
                 None | Some(Message::Close(_)) => return Ok(()),
-                Some(Message::Text(text)) => match serde_json::from_str(&text) {
+                Some(Message::Text(body)) => match serde_json::from_str(&body) {
                     Ok(message) => handle(core, message, &mut subscriptions, &events).await,
-                    Err(error) => Some(json!({ "error": error.to_string() })),
+                    Err(error) => Some(text(json!({ "error": error.to_string() }))),
                 },
                 Some(_) => None,
             },
         };
         if let Some(reply) = reply {
-            socket.send(Message::text(reply.to_string())).await?;
+            socket.send(reply).await?;
         }
     }
 }
@@ -90,24 +90,39 @@ async fn handle(
     core: &Core,
     message: ClientMessage,
     subscriptions: &mut HashMap<u32, Subscription>,
-    events: &mpsc::UnboundedSender<Value>,
-) -> Option<Value> {
+    events: &mpsc::UnboundedSender<Message>,
+) -> Option<Message> {
     match message {
-        ClientMessage::Call { id, request } => Some(match core.handle(request).await {
+        ClientMessage::Call { id, request } => Some(text(match core.handle(request).await {
             Ok(result) => json!({ "id": id, "result": result }),
             Err(error) => json!({ "id": id, "error": error.to_string() }),
-        }),
+        })),
         ClientMessage::Subscribe { id, stream } => {
             let events = events.clone();
-            let subscription = core.subscribe(stream, move |event| {
-                let _ = events.send(json!({ "id": id, "event": event }));
-            });
-            subscriptions.insert(id, subscription);
-            None
+            let send = move |event| {
+                let _ = events.send(match event {
+                    Event::Json(event) => text(json!({ "id": id, "event": event })),
+                    // Bytes travel as a binary message that starts with the id.
+                    Event::Bytes(bytes) => {
+                        Message::binary([&id.to_le_bytes(), &bytes[..]].concat())
+                    }
+                });
+            };
+            match core.subscribe(stream, send) {
+                Ok(subscription) => {
+                    subscriptions.insert(id, subscription);
+                    None
+                }
+                Err(error) => Some(text(json!({ "id": id, "error": error.to_string() }))),
+            }
         }
         ClientMessage::Unsubscribe { id } => {
             subscriptions.remove(&id);
             None
         }
     }
+}
+
+fn text(value: serde_json::Value) -> Message {
+    Message::text(value.to_string())
 }

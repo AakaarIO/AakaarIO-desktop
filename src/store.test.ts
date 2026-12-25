@@ -10,7 +10,7 @@ function fakeCore(call: () => Promise<unknown>) {
   const stop = vi.fn();
   const core = {
     call,
-    subscribe(_stream: string, onEvent: (event: Tick) => void) {
+    subscribe(_stream: object, onEvent: (event: Tick) => void) {
       emit = onEvent;
       return stop;
     },

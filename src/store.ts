@@ -19,6 +19,6 @@ export const useApp = create<AppState>()((set) => ({
       (info) => set({ info, error: null }),
       (error) => set({ error: String(error) }),
     );
-    return core.subscribe("tick", ({ count }) => set({ tick: count }));
+    return core.subscribe({ stream: "tick" }, ({ count }) => set({ tick: count }));
   },
 }));

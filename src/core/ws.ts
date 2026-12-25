@@ -24,7 +24,13 @@ export function wsClient(port: string, token: string): CoreClient {
     };
   });
   open.catch(() => {});
-  socket.onmessage = ({ data }) => {
+  socket.binaryType = "arraybuffer";
+  socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+    if (typeof data !== "string") {
+      // A stream of bytes: the subscription id, then the data.
+      const id = new DataView(data).getUint32(0, true);
+      return listeners.get(id)?.(data.slice(4) as never);
+    }
     const { id = 0, result, error, event } = JSON.parse(data) as Reply;
     if (event !== undefined) return listeners.get(id)?.(event as never);
     const call = pending.get(id);

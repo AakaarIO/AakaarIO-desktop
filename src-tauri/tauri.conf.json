@@ -20,8 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; frame-src http://127.0.0.1:*; form-action 'none'; frame-ancestors 'none'",
-      "freezePrototype": true
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; frame-src http://127.0.0.1:*; form-action 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {

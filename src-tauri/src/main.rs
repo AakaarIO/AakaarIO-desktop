@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use aakaar_core::{Core, Subscription};
+use aakaar_core::{Core, Event, Subscription};
 use aakaar_protocol::{Request, Stream};
 use serde_json::Value;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, State};
 
@@ -36,11 +36,17 @@ async fn subscribe(
     core: State<'_, Core>,
     subscriptions: State<'_, Subscriptions>,
     stream: Stream,
-    channel: Channel<Value>,
+    channel: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
-    let subscription = core.subscribe(stream, move |event| {
-        let _ = channel.send(event);
-    });
+    let send = move |event| {
+        let _ = channel.send(match event {
+            Event::Json(value) => InvokeResponseBody::Json(value.to_string()),
+            Event::Bytes(bytes) => InvokeResponseBody::Raw(bytes),
+        });
+    };
+    let subscription = core
+        .subscribe(stream, send)
+        .map_err(|error| error.to_string())?;
     let id = subscriptions.next_id.fetch_add(1, Ordering::Relaxed);
     subscriptions.with(|active| active.insert(id, subscription));
     Ok(id)

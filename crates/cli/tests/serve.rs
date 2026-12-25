@@ -70,7 +70,7 @@ async fn answers_calls_and_streams_until_unsubscribed() {
     assert_eq!(reply["id"], 1);
     assert_eq!(reply["result"]["version"], env!("CARGO_PKG_VERSION"));
 
-    let subscribe = json!({ "type": "subscribe", "id": 2, "stream": "tick" });
+    let subscribe = json!({ "type": "subscribe", "id": 2, "stream": { "stream": "tick" } });
     socket.send(send(subscribe)).await.unwrap();
     let event: Value =
         serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();

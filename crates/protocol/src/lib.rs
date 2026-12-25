@@ -18,6 +18,18 @@ pub enum Request {
     PreviewStart {
         upstream: u16,
     },
+    /// Lab (P0-6): the three calls act on the most recently opened terminal.
+    TerminalInput {
+        data: String,
+    },
+    TerminalResize {
+        cols: u16,
+        rows: u16,
+    },
+    /// Output that is on screen; the core reads more from the shell only after this.
+    TerminalAck {
+        bytes: u32,
+    },
 }
 
 /// Command name to result type. Exists only for the bindings.
@@ -25,19 +37,45 @@ pub enum Request {
 pub struct Commands {
     pub app_info: AppInfo,
     pub preview_start: PreviewStarted,
+    pub terminal_input: (),
+    pub terminal_resize: (),
+    pub terminal_ack: (),
 }
 
-/// An event stream the UI can subscribe to.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+/// An event stream the UI can subscribe to, and its arguments.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "stream", rename_all = "snake_case")]
 pub enum Stream {
     Tick,
+    /// Lab (P0-6): opens the user's shell. Ending the subscription kills it.
+    Terminal {
+        cols: u16,
+        rows: u16,
+        frame_ms: u32,
+    },
+    /// Lab (P0-6): synthetic agent events, batched into frames; 0 sends each one alone.
+    LabEvents {
+        per_second: u32,
+        frame_ms: u32,
+    },
 }
 
 /// Stream name to event type. Exists only for the bindings.
 #[derive(TS)]
 pub struct Streams {
     pub tick: Tick,
+    #[ts(type = "ArrayBuffer")]
+    pub terminal: Vec<u8>,
+    pub lab_events: Vec<LabEvent>,
+}
+
+/// About the size and shape of an agent text update.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LabEvent {
+    pub seq: u32,
+    pub sent_ms: f64,
+    pub kind: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

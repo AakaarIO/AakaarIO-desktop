@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use ts_rs::{Config, TS};
 
-use crate::{AppInfo, Commands, PreviewStarted, Request, Stream, Streams, Tick};
+use crate::{AppInfo, Commands, LabEvent, PreviewStarted, Request, Stream, Streams, Tick};
 
 pub fn path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/core/bindings.ts")
@@ -20,6 +20,7 @@ pub fn render() -> String {
         AppInfo::decl(&cfg),
         PreviewStarted::decl(&cfg),
         Tick::decl(&cfg),
+        LabEvent::decl(&cfg),
     ];
     let mut out =
         String::from("// Generated from crates/protocol by `npm run bindings`. Do not edit.\n");
