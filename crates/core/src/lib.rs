@@ -1,12 +1,13 @@
 //! The headless core. The Tauri window and the CLI are both thin clients of [`Core`].
 
 mod db;
+mod preview;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use aakaar_protocol::{AppInfo, Request, Stream, Tick};
+use aakaar_protocol::{AppInfo, PreviewStarted, Request, Stream, Tick};
 use serde_json::Value;
 use tokio::task::JoinHandle;
 
@@ -27,6 +28,7 @@ pub enum Error {
 pub struct Core {
     data_dir: PathBuf,
     db: Mutex<rusqlite::Connection>,
+    preview: Mutex<Option<preview::PreviewProxy>>,
 }
 
 impl Core {
@@ -48,6 +50,7 @@ impl Core {
         Ok(Self {
             data_dir: data_dir.to_path_buf(),
             db: Mutex::new(db),
+            preview: Mutex::default(),
         })
     }
 
@@ -55,6 +58,12 @@ impl Core {
     pub async fn handle(&self, request: Request) -> Result<Value, Error> {
         Ok(match request {
             Request::AppInfo => serde_json::to_value(self.app_info())?,
+            Request::PreviewStart { upstream } => {
+                let proxy = preview::PreviewProxy::start(upstream).await?;
+                let port = proxy.port;
+                *self.preview.lock().unwrap_or_else(PoisonError::into_inner) = Some(proxy);
+                serde_json::json!(PreviewStarted { port })
+            }
         })
     }
 

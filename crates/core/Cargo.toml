@@ -11,10 +11,13 @@ workspace = true
 [dependencies]
 aakaar-protocol.workspace = true
 directories = "=6.0.0"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
-serde_json = "1.0.157"
+serde_json = "=1.0.157"
 thiserror = "=2.0.24"
-tokio = { version = "=1.55.0", features = ["rt", "time", "macros", "sync"] }
+tokio = { version = "=1.55.0", features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

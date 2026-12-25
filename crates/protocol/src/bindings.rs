@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use ts_rs::{Config, TS};
 
-use crate::{AppInfo, Commands, Request, Stream, Streams, Tick};
+use crate::{AppInfo, Commands, PreviewStarted, Request, Stream, Streams, Tick};
 
 pub fn path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/core/bindings.ts")
@@ -18,6 +18,7 @@ pub fn render() -> String {
         Stream::decl(&cfg),
         Streams::decl(&cfg),
         AppInfo::decl(&cfg),
+        PreviewStarted::decl(&cfg),
         Tick::decl(&cfg),
     ];
     let mut out =
