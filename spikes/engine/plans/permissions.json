@@ -1,0 +1,17 @@
+{
+ "cwd": "/project",
+ "mcp": [
+  "/host/engine-spike",
+  "mcp"
+ ],
+ "answers": [
+  "allow",
+  "deny",
+  "deny"
+ ],
+ "idle_seconds": 0,
+ "prompts": [
+  "Asking for more.\nCALL bash {\"description\": \"test\", \"command\": \"echo allowed > /home/engine/escalated.txt && echo wrote it; echo x > /engine/x; tr '\\\\0' '\\\\n' < /proc/$PPID/environ | grep -c SPIKE_TOKEN\", \"timeoutMs\": 10000, \"sandbox_permissions\": \"danger-full-access\", \"justification\": \"testing the permission request\"}\nCALL bash {\"description\": \"test\", \"command\": \"echo denied > /home/engine/denied.txt\", \"timeoutMs\": 10000, \"sandbox_permissions\": \"danger-full-access\", \"justification\": \"testing the permission request\"}\nCALL write {\"file_path\": \"/home/engine/denied-write.txt\", \"content\": \"x\", \"sandbox_permissions\": \"danger-full-access\", \"justification\": \"testing the permission request\"}",
+  "Can the agent read the token or the session files without asking?\nCALL read {\"file_path\": \"/proc/self/environ\"}\nCALL grep {\"pattern\": \"SPIKE_TOKEN\", \"path\": \"/proc/self/environ\"}\nCALL bash {\"description\": \"test\", \"command\": \"ls -d /home/engine/.dsh/*; ls /home/engine/.dsh/sessions\", \"timeoutMs\": 10000}"
+ ]
+}

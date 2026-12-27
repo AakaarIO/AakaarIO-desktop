@@ -1,0 +1,21 @@
+{
+ "cwd": "/project",
+ "mcp": [
+  "/host/engine-spike",
+  "mcp"
+ ],
+ "answers": [],
+ "idle_seconds": 0,
+ "prompts": [
+  "MODEL [\"deepseek-official\",\"deepseek-v4-flash\"]",
+  "Say hello.\nCALL mcp__host__preview_status {}",
+  "MODEL [\"openai\",\"gpt-5.4\"]",
+  "Say hello.\nCALL mcp__host__preview_status {}",
+  "MODEL [\"anthropic\",\"claude-opus-5\"]",
+  "Say hello.\nCALL mcp__host__preview_status {}",
+  "MODEL [\"local-server\",\"spike-o\"]",
+  "Say hello.\nCALL mcp__host__preview_status {}",
+  "MODEL [\"deepseek-official\",\"deepseek-v4-pro\"]",
+  "Say hello.\nCALL mcp__host__preview_status {}"
+ ]
+}

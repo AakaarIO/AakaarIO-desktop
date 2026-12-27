@@ -1,0 +1,20 @@
+{
+ "cwd": "/project",
+ "mcp": [
+  "/host/engine-spike",
+  "mcp"
+ ],
+ "answers": [
+  "allow",
+  "deny",
+  "deny"
+ ],
+ "idle_seconds": 0,
+ "prompts": [
+  "The host tool.\nCALL mcp__host__preview_status {}",
+  "Files.\nCALL write {\"file_path\": \"/project/a.txt\", \"content\": \"one\\n\"}\nCALL edit {\"file_path\": \"/project/a.txt\", \"old_string\": \"one\", \"new_string\": \"two\"}\nCALL write {\"file_path\": \"/home/engine/by-write.txt\", \"content\": \"x\"}",
+  "Shell, confined.\nCALL bash {\"description\": \"test\", \"command\": \"cat a.txt; echo inside > b.txt; echo x > /home/engine/by-bash.txt; ls /home/engine\", \"timeoutMs\": 10000}\nCALL bash {\"description\": \"test\", \"command\": \"echo token in environment: ${SPIKE_TOKEN:+yes}; tr '\\\\0' '\\\\n' < /proc/$PPID/environ | grep -c SPIKE_TOKEN; ls /proc | grep -c '^[0-9]'; curl -sS -m 4 http://127.0.0.1:8401/reached-the-gateway; curl -sS -m 4 https://example.com/ | head -c 80\", \"timeoutMs\": 10000}",
+  "Shell, asking for more.\nCALL bash {\"description\": \"test\", \"command\": \"echo allowed > /home/engine/escalated.txt && echo wrote it; tr '\\\\0' '\\\\n' < /proc/$PPID/environ | grep -c SPIKE_TOKEN\", \"timeoutMs\": 10000, \"sandbox_permissions\": \"require_escalated\", \"justification\": \"testing the permission request\"}\nCALL bash {\"description\": \"test\", \"command\": \"echo denied > /home/engine/denied.txt\", \"timeoutMs\": 10000, \"sandbox_permissions\": \"require_escalated\", \"justification\": \"testing the permission request\"}\nCALL write {\"file_path\": \"/home/engine/denied-write.txt\", \"content\": \"x\", \"sandbox_permissions\": \"require_escalated\", \"justification\": \"testing the permission request\"}",
+  "Skills.\nCALL skill {\"name\": \"host-skill\"}\nCALL skill {\"name\": \"project-skill\"}"
+ ]
+}

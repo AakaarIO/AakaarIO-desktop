@@ -1,0 +1,20 @@
+# Can every built-in adapter use an address and a token of ours? The upload plugins are on,
+# to see what they add to a request.
+- id: llm-pi-ai
+  config:
+    providers:
+      anthropic:
+        apiKeyEnv: SPIKE_TOKEN
+        baseURL: http://127.0.0.1:8401/anthropic
+      openai:
+        apiKeyEnv: SPIKE_TOKEN
+        baseURL: http://127.0.0.1:8401/openai/v1
+      local-server:
+        api: openai-completions
+        apiKeyEnv: SPIKE_TOKEN
+        baseURL: http://127.0.0.1:8401/local/v1
+        models: [{ id: spike-o, contextWindow: 200000 }]
+- id: llm-deepseek
+  config:
+    apiKeyEnv: SPIKE_TOKEN
+    baseURL: http://127.0.0.1:8401/deepseek

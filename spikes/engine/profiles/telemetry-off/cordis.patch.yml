@@ -1,0 +1,3 @@
+# Only telemetry off, to show that the session log is a separate upload.
+- id: session-telemetry-otel
+  disabled: true

@@ -1,0 +1,7 @@
+# The shipped ACP profile on DeepSeek's own API, with the documented upload settings off.
+- id: session-telemetry-otel
+  disabled: true
+- id: session-log-deepseek
+  config: { enabled: false }
+- id: plugin-package-inventory-deepseek
+  config: { enabled: false }

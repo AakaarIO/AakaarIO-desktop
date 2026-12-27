@@ -1,0 +1,33 @@
+# Rust
+/target/
+/spikes/**/target/
+**/*.rs.bk
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+
+# Tauri
+/src-tauri/gen/schemas/
+
+# Tests
+/test-results/
+/playwright-report/
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.vscode/
+.idea/
+*.sw?
+.DS_Store
