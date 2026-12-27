@@ -1,20 +1,22 @@
 //! The headless core. The Tauri window and the CLI are both thin clients of [`Core`].
 
 mod db;
-mod lsp;
-mod preview;
+#[cfg(feature = "lab")]
+mod lab;
+#[cfg(feature = "lab")]
 mod sandbox;
-mod terminal;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use aakaar_protocol::{AppInfo, LabEvent, PreviewStarted, Request, Stream, Tick};
-use lsp::LanguageServer;
+use aakaar_protocol::{AppInfo, Request, Stream, Tick};
 use serde_json::Value;
-use terminal::Terminal;
 use tokio::task::JoinHandle;
+
+/// The app's one name on this computer: the window's identifier and the data folder.
+/// `src-tauri/tauri.conf.json` has to repeat it for the installers; a test compares them.
+pub const APP_ID: &str = "com.aakaario.desktop";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -22,10 +24,9 @@ pub enum Error {
     NoDataDir,
     #[error("app.db is version {found}, this app supports up to {supported}; update the app")]
     DatabaseTooNew { found: u32, supported: u32 },
-    #[error("no terminal is open")]
-    NoTerminal,
-    #[error("no language server is running")]
-    NoLanguageServer,
+    #[cfg(feature = "lab")]
+    #[error("no {0} is running")]
+    NotRunning(&'static str),
     #[error("database: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("{0}")]
@@ -37,10 +38,8 @@ pub enum Error {
 pub struct Core {
     data_dir: PathBuf,
     db: Mutex<rusqlite::Connection>,
-    preview: Mutex<Option<preview::PreviewProxy>>,
-    /// The subscription owns the terminal; this only finds it for input.
-    terminal: Mutex<Weak<Terminal>>,
-    language_server: Mutex<Weak<LanguageServer>>,
+    #[cfg(feature = "lab")]
+    lab: lab::Lab,
 }
 
 /// What a stream sends. Bytes stay bytes: as JSON they would be several times larger.
@@ -54,10 +53,10 @@ impl Core {
     pub fn open_default() -> Result<Self, Error> {
         let dir = match std::env::var_os("AAKAAR_DATA_DIR") {
             Some(dir) => PathBuf::from(dir),
-            None => directories::ProjectDirs::from("com", "AakaarIO", "Aakaar")
+            None => directories::BaseDirs::new()
                 .ok_or(Error::NoDataDir)?
                 .data_dir()
-                .to_path_buf(),
+                .join(APP_ID),
         };
         Self::open(&dir)
     }
@@ -68,9 +67,8 @@ impl Core {
         Ok(Self {
             data_dir: data_dir.to_path_buf(),
             db: Mutex::new(db),
-            preview: Mutex::default(),
-            terminal: Mutex::default(),
-            language_server: Mutex::default(),
+            #[cfg(feature = "lab")]
+            lab: lab::Lab::default(),
         })
     }
 
@@ -78,26 +76,8 @@ impl Core {
     pub async fn handle(&self, request: Request) -> Result<Value, Error> {
         Ok(match request {
             Request::AppInfo => serde_json::to_value(self.app_info())?,
-            Request::PreviewStart { upstream } => {
-                let proxy = preview::PreviewProxy::start(upstream).await?;
-                let port = proxy.port;
-                *lock(&self.preview) = Some(proxy);
-                serde_json::json!(PreviewStarted { port })
-            }
-            Request::TerminalInput { data } => serde_json::json!(self.terminal()?.input(&data)?),
-            Request::TerminalResize { cols, rows } => {
-                serde_json::json!(self.terminal()?.resize(cols, rows)?)
-            }
-            Request::TerminalAck { bytes } => {
-                serde_json::json!(self.terminal()?.acknowledge(bytes as usize))
-            }
-            Request::LspSend { message } => {
-                let server = lock(&self.language_server).upgrade();
-                serde_json::json!(server.ok_or(Error::NoLanguageServer)?.send(&message)?)
-            }
-            Request::LabReport { text } => {
-                serde_json::json!(std::fs::write(self.data_dir.join("lab-report.json"), text)?)
-            }
+            #[cfg(feature = "lab")]
+            Request::Lab(request) => self.lab.handle(request, &self.data_dir).await?,
         })
     }
 
@@ -109,7 +89,7 @@ impl Core {
         send: impl Fn(Event) + Send + 'static,
     ) -> Result<Subscription, Error> {
         Ok(match stream {
-            Stream::Tick => Subscription::Task(tokio::spawn(async move {
+            Stream::Tick => Subscription::task(tokio::spawn(async move {
                 let mut timer = tokio::time::interval(Duration::from_secs(1));
                 let mut count: u32 = 0;
                 loop {
@@ -118,34 +98,9 @@ impl Core {
                     send(Event::Json(serde_json::json!(Tick { count })));
                 }
             })),
-            Stream::Terminal {
-                cols,
-                rows,
-                frame_ms,
-            } => {
-                let frame = Duration::from_millis(frame_ms.into());
-                let terminal =
-                    Terminal::open(cols, rows, frame, move |bytes| send(Event::Bytes(bytes)))?;
-                let terminal = Arc::new(terminal);
-                *lock(&self.terminal) = Arc::downgrade(&terminal);
-                Subscription::Terminal(terminal)
-            }
-            Stream::Lsp { root } => {
-                let command = LanguageServer::lab_command(Path::new(&root))?;
-                let forward = move |message| send(Event::Json(Value::String(message)));
-                let server = Arc::new(LanguageServer::start(command, forward)?);
-                *lock(&self.language_server) = Arc::downgrade(&server);
-                Subscription::LanguageServer(server)
-            }
-            Stream::LabEvents {
-                per_second,
-                frame_ms,
-            } => Subscription::Task(tokio::spawn(lab_events(per_second, frame_ms, send))),
+            #[cfg(feature = "lab")]
+            Stream::Lab(stream) => self.lab.subscribe(stream, send)?,
         })
-    }
-
-    fn terminal(&self) -> Result<Arc<Terminal>, Error> {
-        lock(&self.terminal).upgrade().ok_or(Error::NoTerminal)
     }
 
     pub fn app_info(&self) -> AppInfo {
@@ -178,47 +133,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Keeps a stream going. Dropping it ends the stream and whatever feeds it.
-pub enum Subscription {
-    Task(JoinHandle<()>),
-    #[allow(private_interfaces)]
-    Terminal(Arc<Terminal>),
-    #[allow(private_interfaces)]
-    LanguageServer(Arc<LanguageServer>),
-}
+pub struct Subscription(#[expect(dead_code, reason = "held only to be dropped")] Box<dyn Send>);
 
-impl Drop for Subscription {
-    fn drop(&mut self) {
-        if let Self::Task(task) = self {
-            task.abort();
-        }
-    }
-}
-
-async fn lab_events(per_second: u32, frame_ms: u32, send: impl Fn(Event)) {
-    let start = tokio::time::Instant::now();
-    let mut timer = tokio::time::interval(Duration::from_millis(frame_ms.max(1).into()));
-    let mut seq: u32 = 0;
-    loop {
-        timer.tick().await;
-        let due = (start.elapsed().as_secs_f64() * f64::from(per_second)) as u32;
-        let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
-        let sent_ms = since_epoch.unwrap_or_default().as_secs_f64() * 1000.0;
-        let events: Vec<LabEvent> = (seq..due)
-            .map(|seq| LabEvent {
-                seq,
-                sent_ms,
-                kind: "assistant_message".into(),
-                text: "a few words of streamed text".into(),
-            })
-            .collect();
-        seq = due;
-        if frame_ms == 0 {
-            for event in events {
-                send(Event::Json(serde_json::json!([event])));
+impl Subscription {
+    fn task(task: JoinHandle<()>) -> Self {
+        struct Abort(JoinHandle<()>);
+        impl Drop for Abort {
+            fn drop(&mut self) {
+                self.0.abort();
             }
-        } else if !events.is_empty() {
-            send(Event::Json(serde_json::json!(events)));
         }
+        Self(Box::new(Abort(task)))
     }
 }
 

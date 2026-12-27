@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { core } from "../../core";
+import { lab } from "../client";
 
 /** Spike P0-4. Open with `?lab=preview&port=<dev server port>`. */
 export function PreviewLab() {
@@ -11,7 +11,7 @@ export function PreviewLab() {
     let current = true;
     const add = (line: string) => current && setLog((log) => [...log.slice(-40), line]);
     const upstream = Number(new URLSearchParams(location.search).get("port"));
-    core.call({ cmd: "preview_start", upstream }).then(
+    lab.call({ cmd: "preview_start", upstream }).then(
       ({ port }) => current && setOrigin(`http://127.0.0.1:${port}`),
       (error) => add(`preview_start failed: ${error}`),
     );

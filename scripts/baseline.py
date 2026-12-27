@@ -5,7 +5,8 @@
     python3 scripts/baseline.py --sizes    build and check the sizes only
     python3 scripts/baseline.py --no-build use the builds from last time
 
-Exits with 1 if a size is over its budget. Times and memory are reported, not enforced.
+Exits with 1 if a size is over its budget, or if the release contains lab commands. Times and
+memory are reported, not enforced.
 Linux only for now.
 """
 import gzip, json, os, re, statistics, subprocess, sys, tempfile, time
@@ -14,14 +15,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 LAB_TARGET = TARGET / "lab"  # Its own folder, so the production build stays as it is.
+LAB_CONFIG = "src-tauri/tauri.lab.conf.json"  # Turns the lab on in the core and in the UI.
 STARTS = 5
 MB = 1_000_000
 
 
-def build(target, *args, **env):
+def build(target, *args):
     if "--no-build" in sys.argv:
         return
-    env = {**os.environ, "CARGO_TARGET_DIR": str(target), **env}
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
     subprocess.run(["npx", "tauri", "build", *args], cwd=ROOT, env=env, check=True)
 
 
@@ -36,6 +38,20 @@ def javascript():
         else:
             lazy += size
     return initial, lazy
+
+
+def saving_power():
+    """On battery the processor may run at a quarter of its speed."""
+    path = Path("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
+    return path.exists() and path.read_text().strip() in ("power", "balance_power")
+
+
+def lab_names():
+    """Lab commands that are in the release, which must know none of them."""
+    names = re.findall(r'"(?:cmd|stream)": "(\w+_\w+)"', (ROOT / "src/lab/bindings.ts").read_text())
+    files = [TARGET / "release/aakaar-desktop", *(ROOT / "dist/assets").glob("*.js")]
+    text = b"".join(file.read_bytes() for file in files)
+    return sorted({name for name in names if name.encode() in text})
 
 
 def family(app):
@@ -75,7 +91,9 @@ def start(binary, seconds_open=0):
     with tempfile.TemporaryDirectory() as data:
         report = Path(data) / "lab-report.json"
         before = time.time() * 1000
-        app = subprocess.Popen([binary], env={**os.environ, "AAKAAR_DATA_DIR": data})
+        # WebKit keeps its own data in XDG_DATA_HOME; neither may touch the person's home folder.
+        env = {**os.environ, "AAKAAR_DATA_DIR": data, "XDG_DATA_HOME": data}
+        app = subprocess.Popen([binary], env=env)
         try:
             while not (report.exists() and report.stat().st_size):
                 if app.poll() is not None or time.time() * 1000 - before > 30_000:
@@ -94,7 +112,7 @@ def main():
         config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
         window = {**config["app"]["windows"][0], "url": "index.html?baseline"}
         patch = json.dumps({"app": {"windows": [window]}})
-        build(LAB_TARGET, "--no-bundle", "--config", patch, VITE_LAB="1")
+        build(LAB_TARGET, "--no-bundle", "--config", LAB_CONFIG, "--config", patch)
     build(TARGET, "--bundles", "deb")  # Last, so that `dist` holds the production page.
     binary = (TARGET / "release/aakaar-desktop").stat().st_size
     installer = max((TARGET / "release/bundle/deb").glob("*.deb"), key=os.path.getmtime).stat().st_size
@@ -117,7 +135,7 @@ def main():
             disk.append(read)
         rows += [("First paint, cold", statistics.median(cold), 1000, "ms"),
                  ("First paint, warm", statistics.median(warm), 400, "ms"),
-                 ("Memory after 10 s idle", memory, 250, "MB")]
+                 ("Memory after 10 s idle", memory, 350, "MB")]
 
     print("\n| Metric | Measured | Budget | |\n|---|---|---|---|")
     for name, value, budget, unit in rows:
@@ -126,6 +144,10 @@ def main():
     if "--sizes" not in sys.argv:
         print(f"\nCold: {[round(t) for t in cold]} ms, reading {[round(d) for d in disk]} MB from disk")
         print(f"Warm: {[round(t) for t in warm]} ms")
+        if saving_power():
+            print("This computer is saving power: do not compare these times with other runs.")
+    if names := lab_names():
+        sys.exit(f"lab commands in the release: {', '.join(names)}")
     if over:
         sys.exit(f"over budget: {', '.join(over)}")
 

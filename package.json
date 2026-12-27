@@ -11,9 +11,10 @@
     "build": "vite build",
     "typecheck": "tsc",
     "test": "vitest run",
-    "bindings": "cargo run --quiet -p aakaar-protocol --example bindings",
+    "bindings": "cargo run --quiet -p aakaar-protocol --features lab --example bindings",
     "e2e": "cargo build --locked -p aakaar-cli && playwright test",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "lab": "tauri dev --config src-tauri/tauri.lab.conf.json"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "6.2.5",

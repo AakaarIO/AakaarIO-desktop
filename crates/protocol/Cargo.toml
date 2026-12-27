@@ -8,6 +8,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Commands for experiments. Never on in a release.
+lab = []
+
 [dependencies]
 serde = { version = "=1.0.230", features = ["derive"] }
 ts-rs = { version = "=12.0.1", default-features = false, features = ["serde-compat"] }
+
+[dev-dependencies]
+serde_json = "=1.0.157"

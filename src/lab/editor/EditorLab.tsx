@@ -1,7 +1,7 @@
 import { hasIdleCallback } from "./idle"; // First, see `idle.ts`.
 import { EditorView } from "codemirror";
 import { useEffect, useRef, useState } from "react";
-import { core } from "../../core";
+import { lab } from "../client";
 import { inOrder } from "../inOrder";
 import { sleep } from "../terminal/measure";
 import { compareTyping, measureLargeFile, sampleCode } from "./largeFiles";
@@ -59,7 +59,7 @@ export function EditorLab() {
           closers.push(server.close);
           if (measure) add(await server.tryIt());
         } else if (query.has("keys")) {
-          const save = inOrder((text: string) => core.call({ cmd: "lab_report", text }));
+          const save = inOrder((text: string) => lab.call({ cmd: "lab_report", text }));
           const listener = EditorView.updateListener.of(({ state, docChanged }) => {
             if (docChanged) void save(state.doc.toString());
           });
@@ -74,7 +74,7 @@ export function EditorLab() {
       }
       if (measure || compare) {
         add({ has_idle_callback: hasIdleCallback, csp_blocked: [...violations] });
-        await core.call({ cmd: "lab_report", text: JSON.stringify(results) });
+        await lab.call({ cmd: "lab_report", text: JSON.stringify(results) });
       }
     }, 100);
     return () => {

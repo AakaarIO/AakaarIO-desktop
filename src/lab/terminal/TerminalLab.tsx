@@ -3,7 +3,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
-import { core } from "../../core";
+import { lab } from "../client";
 import { inOrder } from "../inOrder";
 import { percentile, sleep, watchFrames } from "./measure";
 
@@ -45,7 +45,7 @@ export function TerminalLab() {
   );
 }
 
-const typeNow = (data: string) => core.call({ cmd: "terminal_input", data });
+const typeNow = (data: string) => lab.call({ cmd: "terminal_input", data });
 
 function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
   const term = new Terminal({ fontFamily: "Geist Mono Variable", fontSize: 13, scrollback: 5000 });
@@ -67,14 +67,14 @@ function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
   const decoder = new TextDecoder();
   let tail = "";
   let onDrawn = () => {};
-  const stop = core.subscribe(
+  const stop = lab.subscribe(
     { stream: "terminal", cols: term.cols, rows: term.rows, frame_ms },
     (buffer) => {
       const bytes = new Uint8Array(buffer);
       stats.bytes += bytes.length;
       stats.frames += 1;
       term.write(bytes, () => {
-        core.call({ cmd: "terminal_ack", bytes: bytes.length }).catch(() => {});
+        lab.call({ cmd: "terminal_ack", bytes: bytes.length }).catch(() => {});
         tail = (tail + decoder.decode(bytes.subarray(-4096))).slice(-8192);
         onDrawn();
       });
@@ -83,7 +83,7 @@ function open(host: HTMLElement, frame_ms: number, renderer: "webgl" | "dom") {
   const type = inOrder(typeNow);
   term.onData((data) => void type(data).catch(() => {}));
   term.onResize(({ cols, rows }) => {
-    core.call({ cmd: "terminal_resize", cols, rows }).catch(() => {});
+    lab.call({ cmd: "terminal_resize", cols, rows }).catch(() => {});
   });
   const observer = new ResizeObserver(() => fit.fit());
   observer.observe(host);
@@ -132,7 +132,7 @@ async function checkOrder(host: HTMLElement) {
     results.push({ in_order: !type, letters: seen.length, in_the_wrong_place: wrong, ms });
     shell.close();
   }
-  await core.call({ cmd: "lab_report", text: JSON.stringify(results) });
+  await lab.call({ cmd: "lab_report", text: JSON.stringify(results) });
 }
 
 const say = (name: string) => `printf '__%s__\\n' ${name}\r`;
@@ -204,7 +204,7 @@ async function measure(host: HTMLElement, file: string, log: (line: string) => v
     let received = 0;
     let messages = 0;
     const frames = watchFrames();
-    const stop = core.subscribe({ stream: "lab_events", per_second: 10_000, frame_ms }, (events) => {
+    const stop = lab.subscribe({ stream: "lab_events", per_second: 10_000, frame_ms }, (events) => {
       messages += 1;
       received += events.length;
       const last = events[events.length - 1]!;

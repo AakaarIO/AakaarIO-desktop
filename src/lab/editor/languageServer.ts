@@ -1,5 +1,5 @@
 import { LSPClient, languageServerExtensions, type Transport } from "@codemirror/lsp-client";
-import { core } from "../../core";
+import { lab } from "../client";
 import { inOrder } from "../inOrder";
 import { sleep } from "../terminal/measure";
 import { mount, setups } from "./mount";
@@ -73,7 +73,7 @@ export function showLanguageServer(host: HTMLElement, folder: string) {
 
 function connect(root: string) {
   const handlers = new Set<(message: string) => void>();
-  const stop = core.subscribe({ stream: "lsp", root }, (message) => {
+  const stop = lab.subscribe({ stream: "lsp", root }, (message) => {
     for (const handler of handlers) handler(message);
   });
   // The first message may arrive before the server has started, so it is retried.
@@ -81,7 +81,7 @@ function connect(root: string) {
   const deliver = inOrder(async (message: string) => {
     for (let attempt = 0; ; attempt++) {
       try {
-        await core.call({ cmd: "lsp_send", message });
+        await lab.call({ cmd: "lsp_send", message });
         running = true;
         return;
       } catch (error) {

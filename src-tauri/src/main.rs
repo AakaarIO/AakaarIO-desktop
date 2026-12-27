@@ -75,3 +75,13 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("failed to start the app window");
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_window_and_the_core_have_one_identity() {
+        let config = include_str!("../tauri.conf.json");
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        assert_eq!(config["identifier"], aakaar_core::APP_ID);
+    }
+}

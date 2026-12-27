@@ -8,6 +8,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+lab = ["aakaar-core/lab"]
+
 [dependencies]
 aakaar-core.workspace = true
 aakaar-protocol.workspace = true
