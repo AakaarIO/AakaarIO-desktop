@@ -2,7 +2,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { core } from "../core";
 import type { Entry, Request } from "../core/bindings";
 import { CoreError } from "../core/client";
-import { expand, filesChanged, finishNaming, moved, openTree, rowsOf, select, startCreate, startRename, useTree } from "./tree";
+import { moved } from "./paths";
+import { expand, filesChanged, finishNaming, openTree, rowsOf, select, startCreate, startRename, useTree } from "./tree";
 
 vi.mock("../core", () => ({ core: { call: vi.fn() } }));
 

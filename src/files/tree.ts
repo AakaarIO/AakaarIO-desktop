@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { core } from "../core";
 import type { Entry, EntryKind, FilesChanged } from "../core/bindings";
 import { CoreError } from "../core/client";
+import { closeUnder, moveTabs, saveAll } from "../editor/tabs";
 import { fail, notify } from "../store";
+import { isIn, join, moved, nameOf, parent } from "./paths";
 
 /** A name being typed: for something new in a folder, or for what is at `path` now. */
 export type Naming = ({ create: EntryKind; folder: string } | { rename: string }) & {
@@ -35,15 +37,6 @@ const EMPTY: Tree = {
 };
 
 export const useTree = create<Tree>()(() => EMPTY);
-
-export const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
-export const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
-export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
-
-/** The path something has after `from` was renamed to `to`. */
-export const moved = (path: string, from: string, to: string) =>
-  isIn(path, from) ? to + path.slice(from.length) : path;
 
 /** What the tree shows, from top to bottom. */
 export function rowsOf({ folders, expanded, naming }: Omit<Tree, "project" | "selected">): Row[] {
@@ -163,6 +156,7 @@ export async function finishNaming(name: string): Promise<string | null> {
   }
   try {
     if ("rename" in naming) {
+      await saveAll(); // Under the old name, while it is there.
       await core.call({ cmd: "rename_entry", project, from: naming.rename, to: path });
     } else {
       await core.call({ cmd: "create_entry", project, path, kind: naming.create });
@@ -172,6 +166,7 @@ export async function finishNaming(name: string): Promise<string | null> {
     return null;
   }
   if (old !== null) {
+    await moveTabs(old, path);
     useTree.setState(({ folders, expanded }) => ({
       folders: new Map([...folders].map(([at, entries]) => [moved(at, old, path), entries])),
       expanded: new Set([...expanded].map((at) => moved(at, old, path))),
@@ -189,7 +184,9 @@ export async function deleteSelected() {
   const rows = rowsOf(useTree.getState());
   const at = rows.findIndex((row) => row.path === selected);
   const next = rows.slice(at).find((row) => !isIn(row.path, selected)) ?? rows[at - 1];
+  await saveAll(); // The trash gets the latest text.
   await core.call({ cmd: "delete_entry", project, path: selected });
+  await closeUnder(selected);
   await list(parent(selected));
   select(next?.path ?? null);
   notify(`Moved ${nameOf(selected)} to the trash.`);

@@ -47,7 +47,7 @@ export function Menu(props: { x: number; y: number; actions: Action[]; onClose: 
           disabled={!isAvailable(action)}
           onClick={() => {
             leave();
-            setTimeout(() => run(action));
+            queueMicrotask(() => run(action));
           }}
           className="flex w-full items-center justify-between gap-6 rounded-[var(--radius-sm)] px-2 py-1 text-left text-[13px] outline-none hover:bg-line focus-visible:bg-line-strong focus-visible:shadow-none disabled:opacity-40"
         >

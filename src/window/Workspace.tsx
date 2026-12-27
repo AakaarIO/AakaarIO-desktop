@@ -1,11 +1,13 @@
 import { ChevronsDownUp, FilePlus, Files, FolderPlus, GitBranch, Search, SquareTerminal, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Action } from "../action";
+import { EditorArea } from "../editor/EditorArea";
+import { useTabs } from "../editor/tabs";
 import { FileTree } from "../files/FileTree";
 import { collapseFolders, newFile, newFolder } from "../files/actions";
 import { setLayout, useApp } from "../store";
-import { ActionButton, Key } from "./ActionButton";
-import { openFolder, openPalette, showFiles, showGit, showSearch, toggleDock, toggleLeft } from "./actions";
+import { ActionButton } from "./ActionButton";
+import { openPalette, showFiles, showGit, showSearch, toggleDock } from "./actions";
 import { Resizer } from "./Resizer";
 
 /** The window with a project open: a panel on the left, the editor, the terminal, a status bar. */
@@ -30,7 +32,7 @@ export function Workspace() {
           </>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          <Editor />
+          <EditorArea />
           {dockOpen && (
             <>
               <Resizer
@@ -102,28 +104,6 @@ function PanelButton(props: { action: Action; shown: boolean; children: ReactNod
   );
 }
 
-function Editor() {
-  return (
-    <main
-      data-area="editor"
-      aria-label="Editor"
-      tabIndex={-1}
-      className="grid min-h-0 flex-1 place-items-center outline-none focus-visible:shadow-none"
-    >
-      <dl className="grid grid-cols-[auto_auto] items-center gap-x-6 gap-y-2 text-[13px] text-muted">
-        {[openPalette, showFiles, toggleLeft, toggleDock, openFolder].map((action) => (
-          <div key={action.id} className="contents">
-            <dt>{action.title}</dt>
-            <dd className="justify-self-end">
-              <Key>{action.key!}</Key>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </main>
-  );
-}
-
 function Dock() {
   return (
     <section
@@ -144,6 +124,7 @@ function Dock() {
 
 function StatusBar() {
   const project = useApp((state) => state.project);
+  const cursor = useTabs((tabs) => tabs.cursor);
   return (
     <footer
       data-area="status"
@@ -152,7 +133,12 @@ function StatusBar() {
       <span className="truncate" title={project?.root}>
         {project?.name}
       </span>
-      <span className="flex">
+      <span className="flex items-center">
+        {cursor && (
+          <span className="px-1.5" data-testid="cursor">
+            Ln {cursor.line}, Col {cursor.column}
+          </span>
+        )}
         <ActionButton action={toggleDock}>
           <SquareTerminal size={13} /> Terminal
         </ActionButton>

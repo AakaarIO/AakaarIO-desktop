@@ -36,6 +36,9 @@ test("opens a project, creates, renames and deletes without a mouse", async ({ p
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Name of the new file")).toHaveCount(0);
   await expect(row("card.tsx")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "card.tsx" })).toBeVisible();
+  await expect(page.getByLabel("Text")).toBeFocused(); // Ready to type.
+  await page.keyboard.press("Control+Shift+E");
   expect(existsSync(join(core.root, "src/ui/card.tsx"))).toBe(true);
 
   await page.keyboard.press("F2");

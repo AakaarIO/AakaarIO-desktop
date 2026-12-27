@@ -1,6 +1,8 @@
 import { Component, type ReactNode, useEffect } from "react";
 import { onKeyDown } from "./actions";
-import { loadStart, useApp } from "./store";
+import { beforeClose } from "./core";
+import { beforeQuit, start } from "./project";
+import { useApp } from "./store";
 import { FolderField } from "./window/FolderField";
 import { Notice } from "./window/Notice";
 import { Palette } from "./window/Palette";
@@ -33,15 +35,17 @@ export class CrashScreen extends Component<{ children: ReactNode }, { error?: Er
 
 export function App() {
   const project = useApp((state) => state.project);
+  const ready = useApp((state) => state.ready);
   const overlay = useApp((state) => state.overlay);
   useEffect(() => {
-    void loadStart();
+    void start();
+    beforeClose?.(beforeQuit);
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
   return (
     <>
-      {project ? <Workspace key={project.id} /> : <Welcome />}
+      {project ? <Workspace key={project.id} /> : ready && <Welcome />}
       {overlay === "palette" && <Palette />}
       {overlay === "folder" && <FolderField />}
       <Notice />

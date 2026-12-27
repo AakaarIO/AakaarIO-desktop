@@ -1,15 +1,23 @@
 import { useEffect } from "react";
 import { App } from "../App";
 import { run } from "../action";
+import { core } from "../core";
+import { openFile } from "../editor/tabs";
 import { expand } from "../files/tree";
 import { openProject } from "../project";
+import { useApp } from "../store";
 import { openFolder } from "../window/actions";
 import { lab } from "./client";
+import { sampleCode, typeInMiddle } from "./typing";
 
 const query = new URLSearchParams(location.search);
 let started = false;
 
-/** The real app, driven by a script: `?lab=app&project=<folder>&tree=<folder in it>`. */
+/**
+ * The real app, driven by a script: `?lab=app&project=<folder>` and then `&tree=<folder in it>` to
+ * time scrolling, `&type=1` to time typing in a file of 50,000 lines, `&dialog=1` to open the
+ * folder dialog. The results are in `lab-report.json` in the data folder.
+ */
 export function AppLab() {
   useEffect(() => {
     if (started) return;
@@ -27,9 +35,37 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function drive() {
   await wait(1000);
   await openProject(query.get("project")!);
-  const folder = query.get("tree");
+  if (query.has("type")) {
+    await report({ typing: [await typing("large-1.ts"), await typing("large-2.ts")] });
+  }
+  if (query.has("tree")) await report(await scrolling(query.get("tree")!));
+  if (query.has("dialog")) await run(openFolder);
+}
+
+/**
+ * Types in the middle of a large file: soon after it is opened, as the Phase 0 measurement did, and
+ * again when the text before that place has been parsed.
+ */
+async function typing(path: string) {
+  const project = useApp.getState().project!.id;
+  const text = sampleCode(50_000);
+  await core.call({ cmd: "create_entry", project, path, kind: "file" }).catch(() => {});
+  const { stamp } = await core.call({ cmd: "read_file", project, path });
+  await core.call({ cmd: "write_file", project, path, text, stamp });
   const before = performance.now();
-  if (folder) await expand(folder);
+  await openFile(path);
+  await frame();
+  const open_ms = performance.now() - before;
+  await wait(1500);
+  const { theView } = await import("../editor/documents");
+  const soon = await typeInMiddle(theView);
+  await wait(4000);
+  return { open_ms, soon, later: await typeInMiddle(theView) };
+}
+
+async function scrolling(folder: string) {
+  const before = performance.now();
+  await expand(folder);
   await frame();
   const list_ms = performance.now() - before;
   await wait(1000);
@@ -38,13 +74,9 @@ async function drive() {
   const slow = await scroll(tree, 300);
   const fast = await scroll(tree, 3000);
   const plain = plainList(tree);
-  await report({
-    list_ms,
-    tree: { slow, fast },
-    plain: { slow: await scroll(plain, 300), fast: await scroll(plain, 3000) },
-  });
+  const alone = { slow: await scroll(plain, 300), fast: await scroll(plain, 3000) };
   plain.remove();
-  if (query.has("dialog")) await run(openFolder);
+  return { list_ms, tree: { slow, fast }, plain: alone };
 }
 
 /** The same text without any code behind it: what the browser alone needs to scroll. */

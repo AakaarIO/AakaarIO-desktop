@@ -23,7 +23,20 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL,
         PRIMARY KEY (project, key)
     ) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
 ];
+
+pub fn load_setting(db: &Connection, key: &str) -> Result<Option<String>, Error> {
+    let mut query = db.prepare_cached("SELECT value FROM settings WHERE key = ?1")?;
+    Ok(query.query_row([key], |row| row.get(0)).optional()?)
+}
+
+pub fn save_setting(db: &Connection, key: &str, value: &str) -> Result<(), Error> {
+    let sql = "INSERT INTO settings (key, value) VALUES (?1, ?2)
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value";
+    db.prepare_cached(sql)?.execute((key, value))?;
+    Ok(())
+}
 
 /// Adds a project, or finds it by its folder, and notes that it was opened now.
 pub fn open_project(db: &Connection, name: &str, root: &str) -> Result<Project, Error> {

@@ -1,11 +1,13 @@
 import { ChevronRight } from "lucide-react";
 import { type KeyboardEvent, memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { openFile } from "../editor/tabs";
 import { fail } from "../store";
 import { focusNow } from "../window/areas";
 import { Menu } from "../window/Menu";
 import { deleteEntry, newFile, newFolder, renameEntry } from "./actions";
 import { FileIcon } from "./FileIcon";
-import { expand, finishNaming, parent, type Row, rowsOf, select, stopNaming, useTree } from "./tree";
+import { parent } from "./paths";
+import { expand, finishNaming, type Row, rowsOf, select, stopNaming, useTree } from "./tree";
 
 const HEIGHT = 24;
 /** Rows drawn above and below what is visible. */
@@ -131,6 +133,7 @@ const toggle = (row: Row) => expand(row.path, !row.open).catch(fail);
 
 function activate(row: Row) {
   if (row.kind === "folder") toggle(row);
+  else openFile(row.path).catch(fail);
 }
 
 const TreeRow = memo(function TreeRow(props: { row: Row; index: number; selected: boolean }) {
@@ -171,8 +174,11 @@ function NameField({ row }: { row: Row }) {
   const submit = async (name: string) => {
     if (busy.current) return; // A second Enter must not create it twice.
     busy.current = true;
-    if ((await finishNaming(name)) !== null) focusNow("files");
+    const path = await finishNaming(name);
     busy.current = false;
+    if (path === null) return;
+    focusNow("files");
+    if (!row.name && row.kind === "file") openFile(path).catch(fail);
   };
   const back = () => {
     stopNaming();

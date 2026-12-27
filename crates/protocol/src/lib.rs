@@ -41,6 +41,15 @@ pub enum Request {
         #[ts(type = "unknown")]
         value: serde_json::Value,
     },
+    /// The same for the app as a whole.
+    LoadSetting {
+        key: String,
+    },
+    SaveSetting {
+        key: String,
+        #[ts(type = "unknown")]
+        value: serde_json::Value,
+    },
     /// Paths in a project are relative to its folder, with `/` between names. One level.
     ListFolder {
         project: u32,
@@ -96,6 +105,9 @@ pub struct Commands {
     #[ts(type = "unknown")]
     pub load_state: serde_json::Value,
     pub save_state: (),
+    #[ts(type = "unknown")]
+    pub load_setting: serde_json::Value,
+    pub save_setting: (),
     pub list_folder: Vec<Entry>,
     pub read_file: FileText,
     pub write_file: String,

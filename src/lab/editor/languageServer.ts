@@ -1,7 +1,10 @@
+import { javascript } from "@codemirror/lang-javascript";
+import type { Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { LSPClient, languageServerExtensions, type Transport } from "@codemirror/lsp-client";
+import { look } from "../../editor/theme";
 import { lab } from "../client";
 import { sleep } from "../terminal/measure";
-import { mount, setups } from "./mount";
 
 const code = `/** Adds two numbers. */
 function add(a: number, b: number) {
@@ -20,10 +23,7 @@ export async function showLanguageServer(host: HTMLElement, folder: string) {
     extensions: languageServerExtensions(),
   }).connect(server.transport);
   const started = performance.now();
-  const editor = mount(host, code, [
-    setups.full,
-    client.plugin(`file://${folder}/demo.ts`, "typescript"),
-  ]);
+  const editor = mount(host, client.plugin(`file://${folder}/demo.ts`, "typescript"));
   const { view, root } = editor;
 
   /** Moves the pointer over the first `word` after `from` and waits for the tooltip. */
@@ -68,6 +68,21 @@ export async function showLanguageServer(host: HTMLElement, folder: string) {
       server.stop();
     },
   };
+}
+
+function mount(host: HTMLElement, plugin: Extension) {
+  const root = host.attachShadow({ mode: "open" });
+  // CodeMirror underlines mistakes with a `data:` image, which our CSP blocks.
+  const underline = EditorView.theme({
+    ".cm-lintRange-error": {
+      backgroundImage: "none",
+      textDecoration: "underline wavy #e06c75",
+      textUnderlineOffset: "3px",
+    },
+  });
+  const extensions = [javascript({ typescript: true }), look, underline, plugin];
+  const view = new EditorView({ parent: root, root, doc: code, extensions });
+  return { view, root, close: () => view.destroy() };
 }
 
 async function connect(root: string) {

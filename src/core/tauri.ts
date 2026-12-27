@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ErrorInfo } from "./bindings";
 import { CoreError, makeClient } from "./client";
 
@@ -10,6 +11,14 @@ const fail = (error: ErrorInfo | string) => {
 
 /** Resolves with the folder's path, or null if the person chose none. */
 export const pickInApp = () => invoke<string | null>("pick_folder").catch(fail);
+
+/** The window closes if the work says it may, or after two seconds without an answer. */
+export const beforeCloseInApp = (work: () => Promise<boolean>) => {
+  const patience = () => new Promise<boolean>((done) => setTimeout(done, 2000, true));
+  void getCurrentWindow().onCloseRequested(async (event) => {
+    if (!(await Promise.race([work(), patience()]))) event.preventDefault();
+  });
+};
 
 export const tauriClient = makeClient({
   call: (request) => invoke("call", { request }).catch(fail),

@@ -15,8 +15,11 @@ function focus(area?: HTMLElement) {
 export const focusNow = (name: string) =>
   focus(areas().find((area) => area.dataset.area === name));
 
-/** In a later task, when a panel that was just opened is there. */
-export const focusArea = (name: string) => setTimeout(() => focusNow(name));
+/**
+ * After React has drawn a panel that was just opened, but before the next key press: that one is
+ * already meant for the panel.
+ */
+export const focusArea = (name: string) => queueMicrotask(() => focusNow(name));
 
 export function focusNext(step: 1 | -1) {
   const all = areas();

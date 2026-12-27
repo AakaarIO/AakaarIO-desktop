@@ -158,10 +158,11 @@ impl Core {
             }
             Request::RecentProjects => json!(self.recent_projects()?),
             Request::LoadState { project, key } => {
-                match db::load_state(&self.db(), project, &key)? {
-                    Some(value) => serde_json::from_str(&value)?,
-                    None => Value::Null,
-                }
+                saved(db::load_state(&self.db(), project, &key)?)?
+            }
+            Request::LoadSetting { key } => saved(db::load_setting(&self.db(), &key)?)?,
+            Request::SaveSetting { key, value } => {
+                json!(db::save_setting(&self.db(), &key, &value.to_string())?)
             }
             Request::SaveState {
                 project,
@@ -358,6 +359,11 @@ impl Drop for Task {
     }
 }
 
+/// JSON as it was saved, or null.
+fn saved(value: Option<String>) -> Result<Value, Error> {
+    Ok(value.map_or(Ok(Value::Null), |value| serde_json::from_str(&value))?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,7 +378,7 @@ mod tests {
             info["data_dir"],
             dir.path().join("new").display().to_string()
         );
-        assert_eq!(core.check_database().unwrap(), 2);
+        assert_eq!(core.check_database().unwrap(), 3);
     }
 
     #[tokio::test]
@@ -404,6 +410,10 @@ mod tests {
             });
             core.call(save).await.unwrap();
         }
+        let setting = json!({ "cmd": "load_setting", "key": "name" });
+        assert_eq!(core.call(setting.clone()).await.unwrap(), Value::Null);
+        let save = json!({ "cmd": "save_setting", "key": "name", "value": "Ada" });
+        core.call(save).await.unwrap();
         drop(core);
 
         std::fs::remove_dir(dir.path().join("two")).unwrap();
@@ -423,6 +433,7 @@ mod tests {
         assert_eq!(error.code, ErrorCode::NotFound);
         assert_eq!(core.call(open("one")).await.unwrap(), one);
         assert_eq!(core.call(load).await.unwrap(), tabs);
+        assert_eq!(core.call(setting).await.unwrap(), "Ada");
     }
 
     #[tokio::test]

@@ -14,6 +14,8 @@ export interface Layout {
 }
 
 interface AppState {
+  /** Whether it is decided what to start with. */
+  ready: boolean;
   info: AppInfo | null;
   recent: RecentProject[];
   project: Project | null;
@@ -32,6 +34,7 @@ export const LAYOUT: Layout = {
 };
 
 export const useApp = create<AppState>()(() => ({
+  ready: false,
   info: null,
   recent: [],
   project: null,
@@ -51,14 +54,11 @@ export const fail = (error: unknown) => {
   useApp.setState({ notice: { text, error: true } });
 };
 
+/** What the start screen shows. */
 export async function loadStart() {
-  try {
-    const [info, recent] = await Promise.all([
-      core.call({ cmd: "app_info" }),
-      core.call({ cmd: "recent_projects" }),
-    ]);
-    useApp.setState({ info, recent });
-  } catch (error) {
-    fail(error);
-  }
+  const [info, recent] = await Promise.all([
+    core.call({ cmd: "app_info" }),
+    core.call({ cmd: "recent_projects" }),
+  ]);
+  useApp.setState({ info, recent });
 }

@@ -6,7 +6,7 @@ const close = () => useApp.setState({ overlay: null });
 /** Closes what lies over the window, gives the keyboard back, and then does something else. */
 export function closeThen(next: () => unknown) {
   close();
-  setTimeout(next);
+  queueMicrotask(next); // React closes it in a microtask too, which comes first.
 }
 
 /** Lies over the window and keeps the keyboard until it is closed. */
