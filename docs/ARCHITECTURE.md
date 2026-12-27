@@ -1,11 +1,12 @@
 # AakaarIO Desktop — architecture
 
-**Status:** plan v1, 2026-12-25. Replaces the two PDF proposals (`AakaarIO-Desktop.pdf`,
+**Status:** plan v2, 2026-12-26: revised after Phase 0. Every number marked "measured" comes
+from [Spike notes](SPIKES.md), on Linux only. Replaces the two PDF proposals (`AakaarIO-Desktop.pdf`,
 `AakaarIO-Desktop-Stack.pdf`) wherever they differ; section 2 lists every difference.
 **Repo:** this plan lives in `AakaarIO/AakaarIO-desktop`, at `docs/`. "The website repo" means
 `AakaarIO/AakaarIO_Web` (UI-Server, API-Server, Orion); paths such as `API-Server/…`,
 `UI-Server/…`, `design-kit/…` and `docs/brain/…` are in that repo.
-**Links:** → [Roadmap](ROADMAP.md) · [Phase 0 task cards](tasks/phase-0.md) · [AI layer](AI-LAYER.md) · website repo: [System map](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/system-map.md) · [Agent workflow](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/agent-workflow.md)
+**Links:** → [Roadmap](ROADMAP.md) · [Phase 1 task cards](tasks/phase-1.md) · [Spike notes](SPIKES.md) · [AI layer](AI-LAYER.md) · website repo: [System map](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/system-map.md) · [Agent workflow](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/agent-workflow.md)
 
 ## 1. What we are building
 
@@ -166,14 +167,25 @@ AakaarIO-desktop/
 - The agent engine (`dsh`) is a Node sidecar started by the core when the first session
   opens. It uses the Node runtime the app downloads for projects, so it adds nothing to the
   installer.
-- **Bindings are generated** from `protocol` (tauri-specta, or ts-rs if specta does not support
-  the pinned Tauri). Nobody hand-writes a command type on the TypeScript side.
+- **Bindings are generated** from `protocol` with ts-rs. Nobody hand-writes a command type on the TypeScript side.
 - **The UI talks to the core through one `CoreClient` interface** with two transports:
   Tauri IPC in the app, and a local WebSocket to `aakaar serve` in development. The UI
   therefore runs in a normal browser against the real core, which is how agents and
   Playwright test it.
 - Streams (agent events, terminal output, logs) use Tauri channels. The core coalesces
-  bursts into frames of about 16 ms before sending, so the webview never drowns.
+  bursts into frames before sending, so the webview never drowns: 16 ms for events, 4 ms for
+  terminal output (measured: 100 MB in 1.5 s at 60 fps).
+- **Protocol rules, from Phase 0:**
+  - Calls run at the same time and can overtake each other (measured: up to 95 of 2,000
+    letters out of place). Anything where order matters (terminal input, language-server
+    messages, agent input) goes through an ordered write that the protocol guarantees.
+  - `subscribe` resolves only when the stream is live, and rejects with the reason if it
+    cannot start.
+  - Every long-lived thing (terminal, language server, preview, session) has an id. No
+    command acts on "the most recent one".
+  - Streams that can flood have flow control: the UI acknowledges what it has drawn and the
+    core stops reading at 1 MB outstanding.
+  - Lab commands and screens exist only in builds with the `lab` feature, never in a release.
 
 ## 5. Core services
 
@@ -185,7 +197,7 @@ AakaarIO-desktop/
 | Checkpoints | Snapshot before each agent turn; rewind files and chat to any point | Shadow Git dir in app data; never touches the user's history |
 | Runtime | Toolchain download and verification; process supervisor (ports, logs, health, kill the whole tree) | Tokio |
 | Terminal | Real shells for the user; separate from agent commands | `portable-pty`, xterm.js |
-| Languages | Starts language servers, shares one connection between the editor and the agent's `diagnostics` tool | LSP over the same channel layer |
+| Languages | Starts language servers, shares one connection between the editor and the agent's `diagnostics` tool. For TypeScript we use TypeScript 7's own server (`tsc --lsp`; measured hover 78 ms against about 850 ms) and write the missing piece ourselves: it reports mistakes only when asked, and CodeMirror's client never asks. Projects on TypeScript 6 or older fall back to `typescript-language-server` | LSP over the same channel layer |
 | Preview proxy | Reverse proxy to the dev server incl. WebSocket; injects the bridge script | `hyper` |
 | Permissions | Rules, modes, approval prompts, audit | Section 13 |
 | Storage | App database, per-project database, migrations by `user_version` | `rusqlite` |
@@ -244,6 +256,12 @@ the machine; permissions key off that.
 
 Customers cannot judge a shell command, so Auto must be safe by construction: sandbox plus
 checkpoints plus a known-command list, not a wall of prompts.
+
+Phase 0 showed the engine asks only for access *beyond* the project; edits, commands and
+network use inside it run without a request. So the modes are enforced by us, not by the
+engine: Plan mounts the project read-only in the sandbox; Auto relies on the sandbox and
+checkpoints; Ask needs either an engine setting that asks per change, or becomes "review
+each change after it is made, rewind what you reject". The first Phase 3 card settles which.
 
 ### 6.4 Build workflow: Bolt on the desktop
 
@@ -359,6 +377,10 @@ Three layers, with one rule: files are the truth, everything else can be rebuilt
     their source file and line, so a click opens the code, attaches the element to the
     prompt, or feeds the Design inspector.
 - **Screenshots** for visual checks come later through each platform's webview snapshot API.
+- **Measured in Phase 0 (Linux):** hot reload reaches the screen in 26–48 ms through the
+  proxy. The proxy rewrites `Host`, so it does the DNS-rebinding check itself. The window
+  must not set a background colour (WebKitGTK paints it into every frame). The proxy only
+  ever fronts a dev server the supervisor started, never a port named by the UI.
 
 ## 10. Design
 
@@ -425,8 +447,9 @@ with the Rust core (Track C in the roadmap).
 
 | Threat | Defence |
 |---|---|
-| Generated app attacks the desktop app | Preview is a cross-origin sandboxed iframe behind the proxy; Tauri capabilities expose commands to the app's own origin only; strict CSP |
-| Agent or generated code damages the machine | Workspace-only file access (canonical paths, no symlink escapes); every child process starts through one `Sandbox::spawn(profile, …)` call; OS sandbox on Linux (Landlock + seccomp) and macOS (Seatbelt), job objects and restricted tokens on Windows |
+| Generated app attacks the desktop app | Preview is a cross-origin sandboxed iframe behind the proxy; Tauri capabilities expose commands to the app's own origin only; strict CSP. **Known weak point (measured):** on WebKitGTK a frame can reach Tauri's IPC entry points, and only Tauri's per-launch key stops a forged command. Tauri also prints that key to stderr when it receives a wrong one. So: the app's stderr never goes anywhere the preview, the agent or a crash report can read; the forged-command probes run on every Tauri upgrade; and Phase 2 must show that a forged command is still refused when the key is known. If it is not, the preview moves to its own webview with no commands |
+| Agent or generated code damages the machine or sends data out | Workspace-only file access (canonical paths, no symlink escapes); every child process starts through one `Sandbox::spawn(profile, …)` call. **Our sandbox is the outer one and limits both files and network:** the engine's own sandbox stops writes outside the project but lets its shell reach any host and read any file the engine can see (measured). Inside our sandbox the only reachable address is the core's own proxy |
+| Credentials stolen by a command the agent runs | No credential ever enters the sandbox. The engine is given a placeholder; the core's model proxy adds the real token on the way out ([AI layer](AI-LAYER.md) A10) |
 | Bad change | Checkpoint before every turn; one-click rewind; Git |
 | Prompt injection (web pages, files, MCP results) | Tool results are marked as data; actions that leave the machine or go public never auto-approve in any mode; same wrapping as `prompt_safety.py` |
 | Secrets leak to a model or log | `.env` values are never sent (keys only); redaction in logs and events; secret scan before deploy; tokens only in the OS keychain |
@@ -436,8 +459,20 @@ with the Rust core (Track C in the roadmap).
 Always ask, in every mode: production deploy, `git push`, reading outside the workspace,
 adding an MCP server, sending a file from a Source to a cloud model for the first time.
 
-The sandbox arrives in steps (prompts and path checks first, OS sandbox in Phase 9), but
-the single spawn call exists from Phase 1 so tightening it later is a one-place change.
+**When the sandbox arrives** (changed after Phase 0; it was all in Phase 9):
+
+| Step | When |
+|---|---|
+| Single spawn call, pass-through. The user's own terminal and language servers stay unrestricted, as in any editor | Done in Phase 0 |
+| Linux sandbox for dev servers, agent commands and the engine: project-only writes, no network except the core's proxy, every descendant killed on stop | **First cards of Phase 3, before the engine runs any model output** |
+| macOS (Seatbelt) | Before the first macOS build goes to a tester |
+| Windows (job objects, restricted tokens), and an outside review | Phase 9 |
+
+The Linux sandbox card is a spike with tests, not a given. The Phase 0 recipe (user, process
+and network namespaces through `bwrap`) works on this machine, but some distributions block
+unprivileged user namespaces; the card must name a fallback (Landlock plus seccomp) and say
+what it cannot stop. Its tests: a write outside the project fails; TCP, UDP and DNS to any
+host but the proxy fail; a child that starts its own session still dies with the project.
 
 ## 14. Storage
 
@@ -460,14 +495,21 @@ from Phase 0.
 | Metric | Budget |
 |---|---|
 | Installer download | ≤ 30 MB |
-| Cold start to a usable window | ≤ 1.0 s (warm ≤ 0.4 s) |
-| Idle memory with a project open (app only) | ≤ 250 MB before a session starts; ≤ 450 MB with the engine running (to be set from the P0-8 measurement) |
-| First-run download (Node runtime + engine) | ≤ 80 MB, with progress shown |
+| Cold start to a usable window | ≤ 1.0 s (warm ≤ 0.4 s). Measured: 545–660 ms cold, 309–365 ms warm; the very first start of a new build once took 1,104 ms |
+| Memory, empty window after 10 s | ≤ 350 MB. Measured 285–319 MB, most of it WebKitGTK, so the first budget of 250 MB was never reachable |
+| Memory, project open with editor and terminal, no agent session | ≤ 450 MB (measured 379 MB with a terminal only) |
+| Memory, with one agent session | ≤ 700 MB. One engine process is 194–228 MB (measured). One session at a time by default; the engine stops after five idle minutes |
+| First-run download (Node runtime + engine) | ≤ 80 MB, with progress shown. Measured 52 MB with a trimmed engine; the full engine is at least 251 MB, so trimming is required |
 | Initial UI JavaScript | ≤ 300 KB gzipped; editor, terminal, diff and canvas load on demand |
-| Typing in a 50,000-line file | every frame under 16 ms |
+| Typing in a 50,000-line file | Interim: median ≤ 25 ms and worst ≤ 60 ms per key (measured 21–23 and 59 ms; the cost is syntax highlighting, not file size, and Chromium is also over 16 ms). Target, after the Phase 1 investigation: median ≤ 16 ms |
 | File finder in a 50,000-file repo | first results < 50 ms |
 | Full-text search | first results < 100 ms, streaming |
 | Agent stream | 60 fps while streaming; no dropped input |
+
+Memory budgets are in MB of 1,000,000 bytes, as `scripts/baseline.py` reports them, on Linux
+with a graphics card. Nothing here is measured on macOS or Windows yet. A customer's whole
+session is more than the app: a dev server and a language server add several hundred MB,
+so the target machine is 8 GB.
 
 Rules that keep it so: the editor buffer lives in the webview and saves are debounced;
 no synchronous IPC on a hot path; lists are virtualised; the file tree is lazy; indexing
@@ -530,7 +572,9 @@ is incremental and pauses while the user types; no feature ships without checkin
 | O9 | **Engine risk.** `dsh` is a developer preview, unaudited, with breaking changes announced, and uploads session data by default | Pin the version, run it inside our sandbox, turn uploads off and test that they are off, keep the ACP seam so it can be replaced. P0-8 decides |
 | O2 | **Visibility and licence of the desktop repo.** The website repo is public and MIT. This repo can be private, or public under MIT or another licence | Start private with no licence file: a private repo can be opened later, a public one cannot be taken back, and the skills and prompts are product value. Either way, no Zed (GPL) code. Check the GitHub plan first: private repos have metered CI minutes, and branch protection on private repos may need a paid plan |
 | O3 | **Signing.** Apple Developer account (notarisation) and a Windows code-signing certificate | Start both now; they take days and block Phase 9 |
-| O4 | **Mac and Windows test machines.** This machine covers Linux only | CI builds every OS; someone must run the smoke test on real hardware each release |
+| O10 | **App identity.** The window uses `com.aakaario.desktop`; the core's data folder uses a different name. The identifier fixes the data folder, the keychain entries and the update channel, so it is costly to change after the first tester | Confirm `com.aakaario.desktop` (it should match a domain we own) and supply an icon before Phase 1 ends. Phase 1 makes the core use the same identity |
+| O11 | **CI cannot run.** GitHub refuses to start jobs on this repo: a payment failed or the spending limit is too low | Fix under Billing & plans. Until then every check is run by hand on one machine |
+| O4 | **Mac and Windows test machines.** This machine covers Linux only, and every Phase 0 result is Linux-only | CI builds every OS; someone must run the smoke test on real hardware each release |
 | O5 | **Backend hosting.** Full-stack apps can't ship until Site Host runs containers and provisions a database | Separate cloud project; decide whether beta is "sites and front-end apps" only |
 | O6 | **Linux webview.** WebKitGTK is the weakest target (and has known Wayland + NVIDIA rendering bugs) | Phase 0 spikes run on it first; we find out in week one |
 | O7 | **Two generators.** The web Python pipeline and the desktop harness will drift | After beta, run the same harness headless in cloud workers for the web builder and for unattended maintenance fixes. This is also step 2 of the system-design priority list |
