@@ -8,6 +8,9 @@ const fail = (error: ErrorInfo | string) => {
   throw new CoreError(error.code, error.message);
 };
 
+/** Resolves with the folder's path, or null if the person chose none. */
+export const pickInApp = () => invoke<string | null>("pick_folder").catch(fail);
+
 export const tauriClient = makeClient({
   call: (request) => invoke("call", { request }).catch(fail),
   open: (stream, onEvent) =>

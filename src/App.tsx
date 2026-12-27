@@ -1,38 +1,50 @@
-import { useEffect } from "react";
-import { core } from "./core";
-import { useApp } from "./store";
+import { Component, type ReactNode, useEffect } from "react";
+import { onKeyDown } from "./actions";
+import { loadStart, useApp } from "./store";
+import { FolderField } from "./window/FolderField";
+import { Notice } from "./window/Notice";
+import { Palette } from "./window/Palette";
+import { Welcome } from "./window/Welcome";
+import { Workspace } from "./window/Workspace";
 
-export function App() {
-  const { info, tick, error, connect } = useApp();
-  useEffect(() => connect(core), [connect]);
-
-  return (
-    <main className="grid min-h-screen place-items-center p-6">
-      <section className="w-full max-w-md rounded-[var(--radius-xl)] border border-line bg-surface p-6 shadow-[var(--shadow-card)]">
-        <h1 className="text-lg font-medium tracking-tight text-ink-strong">AakaarIO</h1>
-        {error && (
-          <p role="alert" className="mt-4 text-danger">
-            {error}
-          </p>
-        )}
-        <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 font-mono text-[13px]">
-          <Row name="version" value={info?.version} />
-          <Row name="system" value={info && `${info.os} ${info.arch}`} />
-          <Row name="data dir" value={info?.data_dir} />
-          <Row name="tick" value={tick || null} />
-        </dl>
-      </section>
-    </main>
-  );
+/** Shows what went wrong instead of an empty window. Files are saved by the core, not here. */
+export class CrashScreen extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError = (error: Error) => ({ error });
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    return (
+      <main role="alert" className="mx-auto flex h-full max-w-lg flex-col justify-center gap-4 p-6">
+        <h1 className="text-lg text-ink-strong">The window stopped because of an error</h1>
+        <p className="font-mono text-[13px] break-words text-danger">{error.message}</p>
+        <button
+          type="button"
+          autoFocus
+          onClick={() => location.reload()}
+          className="self-start rounded-[var(--radius-md)] bg-accent px-4 py-2 text-accent-ink"
+        >
+          Load the window again
+        </button>
+      </main>
+    );
+  }
 }
 
-function Row({ name, value }: { name: string; value?: string | number | null }) {
+export function App() {
+  const project = useApp((state) => state.project);
+  const overlay = useApp((state) => state.overlay);
+  useEffect(() => {
+    void loadStart();
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
   return (
     <>
-      <dt className="text-muted">{name}</dt>
-      <dd data-testid={name} className="break-all">
-        {value ?? "…"}
-      </dd>
+      {project ? <Workspace key={project.id} /> : <Welcome />}
+      {overlay === "palette" && <Palette />}
+      {overlay === "folder" && <FolderField />}
+      <Notice />
     </>
   );
 }

@@ -9,7 +9,7 @@ use aakaar_protocol::{ErrorCode, ErrorInfo};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewWindow};
 
 /// The streams of the page that is loaded now.
 #[derive(Default)]
@@ -67,6 +67,18 @@ async fn unsubscribe(streams: State<'_, Streams>, id: u32) -> Result<(), ErrorIn
     Ok(())
 }
 
+/// Asks for a folder with the system's dialog.
+#[tauri::command]
+async fn pick_folder(window: WebviewWindow) -> Option<String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    // GTK would start with a list of recent files, where no folder can be chosen.
+    if let Some(home) = std::env::home_dir() {
+        dialog = dialog.set_directory(home);
+    }
+    let folder = dialog.pick_folder().await?;
+    Some(folder.path().to_string_lossy().into_owned())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
@@ -83,7 +95,12 @@ fn main() {
                 page.streams.clear();
             }
         })
-        .invoke_handler(tauri::generate_handler![call, subscribe, unsubscribe])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            subscribe,
+            unsubscribe,
+            pick_folder
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start the app window");
 }

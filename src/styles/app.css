@@ -12,18 +12,30 @@
   --color-ink-strong: var(--c-ink-strong);
   --color-muted: var(--c-muted);
   --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
   --color-accent: var(--c-accent);
+  --color-accent-ink: var(--c-accent-ink);
   --color-signal: var(--c-signal);
   --color-danger: var(--c-danger);
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
+  overflow: hidden;
   background: var(--c-bg);
   color: var(--c-ink);
   font: 400 var(--fs-sm) / 1.5 var(--font-body);
 }
 
-:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+/* In the base layer, so that a component can show its focus in another way. */
+@layer base {
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
 }

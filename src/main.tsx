@@ -1,6 +1,6 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { App, CrashScreen } from "./App";
 import "./styles/app.css";
 
 // Only in lab builds (`npm run lab`). In any other build this is false, and the code behind it
@@ -18,7 +18,9 @@ createRoot(document.getElementById("root")!).render(
         <Lab name={lab} />
       </Suspense>
     ) : (
-      <App />
+      <CrashScreen>
+        <App />
+      </CrashScreen>
     )}
   </StrictMode>,
 );
