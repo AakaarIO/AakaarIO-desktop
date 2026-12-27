@@ -1,15 +1,16 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { CoreClient } from "./client";
+import type { ErrorInfo } from "./bindings";
+import { CoreError, makeClient } from "./client";
 
-export const tauriClient: CoreClient = {
-  call: (request) => invoke("call", { request }),
-  subscribe(stream, onEvent) {
-    const channel = new Channel<Parameters<typeof onEvent>[0]>(onEvent);
-    const id = invoke<number>("subscribe", { stream, channel });
-    id.catch((error) => console.error(`subscribe ${stream.stream}:`, error));
-    return () => {
-      channel.onmessage = () => {};
-      id.then((id) => invoke("unsubscribe", { id })).catch(() => {});
-    };
-  },
+const fail = (error: ErrorInfo | string) => {
+  // A string is Tauri's own refusal, before the core has seen the call.
+  if (typeof error === "string") throw new CoreError("internal", error);
+  throw new CoreError(error.code, error.message);
 };
+
+export const tauriClient = makeClient({
+  call: (request) => invoke("call", { request }).catch(fail),
+  open: (stream, onEvent) =>
+    invoke<number>("subscribe", { stream, channel: new Channel(onEvent) }).catch(fail),
+  close: (id) => void invoke("unsubscribe", { id }).catch(() => {}),
+});

@@ -2,65 +2,73 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aakaar_core::{Core, Event, Subscription};
-use aakaar_protocol::{Request, Stream};
+use aakaar_protocol::{ErrorCode, ErrorInfo};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, State};
 
+/// The streams of the page that is loaded now.
 #[derive(Default)]
-struct Subscriptions {
-    next_id: AtomicU32,
-    active: Mutex<HashMap<u32, Subscription>>,
+struct Page {
+    loads: u32,
+    streams: HashMap<u32, Subscription>,
 }
 
-impl Subscriptions {
-    fn with<T>(&self, f: impl FnOnce(&mut HashMap<u32, Subscription>) -> T) -> T {
-        f(&mut self.active.lock().unwrap_or_else(PoisonError::into_inner))
+#[derive(Default)]
+struct Streams(Mutex<Page>);
+
+impl Streams {
+    fn page(&self) -> MutexGuard<'_, Page> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 #[tauri::command]
-async fn call(core: State<'_, Core>, request: Request) -> Result<Value, String> {
-    core.handle(request)
-        .await
-        .map_err(|error| error.to_string())
+async fn call(core: State<'_, Core>, request: Value) -> Result<Value, ErrorInfo> {
+    core.call(request).await
 }
 
 #[tauri::command]
 async fn subscribe(
     core: State<'_, Core>,
-    subscriptions: State<'_, Subscriptions>,
-    stream: Stream,
+    streams: State<'_, Streams>,
+    stream: Value,
     channel: Channel<InvokeResponseBody>,
-) -> Result<u32, String> {
-    let send = move |event| {
+) -> Result<u32, ErrorInfo> {
+    let loads = streams.page().loads;
+    let subscription = core.open(stream, move |event| {
         let _ = channel.send(match event {
             Event::Json(value) => InvokeResponseBody::Json(value.to_string()),
             Event::Bytes(bytes) => InvokeResponseBody::Raw(bytes),
         });
-    };
-    let subscription = core
-        .subscribe(stream, send)
-        .map_err(|error| error.to_string())?;
-    let id = subscriptions.next_id.fetch_add(1, Ordering::Relaxed);
-    subscriptions.with(|active| active.insert(id, subscription));
+    })?;
+    let id = subscription.id;
+    let mut page = streams.page();
+    if page.loads != loads {
+        // The page that asked was reloaded meanwhile, so nobody would ever stop this stream.
+        return Err(ErrorInfo {
+            code: ErrorCode::StreamGone,
+            message: "the page was reloaded".into(),
+        });
+    }
+    page.streams.insert(id, subscription);
     Ok(id)
 }
 
 #[tauri::command]
-async fn unsubscribe(subscriptions: State<'_, Subscriptions>, id: u32) -> Result<(), String> {
-    subscriptions.with(|active| active.remove(&id));
+async fn unsubscribe(streams: State<'_, Streams>, id: u32) -> Result<(), ErrorInfo> {
+    let ended = streams.page().streams.remove(&id);
+    drop(ended); // After the lock is released: ending a stream can take a moment.
     Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
-        .manage(Subscriptions::default())
+        .manage(Streams::default())
         .setup(|app| {
             app.manage(Core::open_default()?);
             Ok(())
@@ -68,7 +76,10 @@ fn main() {
         .on_page_load(|webview, payload| {
             // A reloaded page cannot unsubscribe from what the old one started.
             if payload.event() == PageLoadEvent::Started {
-                webview.state::<Subscriptions>().with(HashMap::clear);
+                let streams = webview.state::<Streams>();
+                let mut page = streams.page();
+                page.loads += 1;
+                page.streams.clear();
             }
         })
         .invoke_handler(tauri::generate_handler![call, subscribe, unsubscribe])

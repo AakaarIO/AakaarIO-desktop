@@ -24,6 +24,7 @@ version = "0.1.0"
 dependencies = [
  "aakaar-protocol",
  "directories",
+ "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",

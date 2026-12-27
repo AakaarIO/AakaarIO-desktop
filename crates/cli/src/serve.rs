@@ -4,25 +4,37 @@
 use std::collections::HashMap;
 
 use aakaar_core::{Core, Error, Event, Subscription};
-use aakaar_protocol::{Request, Stream};
-use futures_util::{SinkExt, StreamExt};
+use aakaar_protocol::{ErrorInfo, PROTOCOL_VERSION};
+use futures_util::stream::FuturesUnordered;
+use futures_util::{SinkExt, StreamExt, poll};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::handshake::server::{
     ErrorResponse, Request as Handshake, Response,
 };
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-/// `id` is chosen by the client; every reply and event carries it back.
+/// Close code for a client built for another version of the protocol.
+const WRONG_VERSION: u16 = 4001;
+
+/// `id` is chosen by the client; the reply carries it back, and so do a stream's events.
+#[derive(Deserialize)]
+struct Envelope {
+    id: u32,
+    #[serde(flatten)]
+    message: ClientMessage,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ClientMessage {
-    Call { id: u32, request: Request },
-    Subscribe { id: u32, stream: Stream },
-    Unsubscribe { id: u32 },
+    Call { request: Value },
+    Subscribe { stream: Value },
+    Unsubscribe { stream: u32 },
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -52,11 +64,19 @@ fn new_token() -> Result<String, Error> {
 }
 
 async fn connection(core: &Core, tcp: TcpStream, token: &str) -> Result<(), tungstenite::Error> {
-    let expected = format!("token={token}");
+    let mut client_version = None;
     // The library fixes the size of the error type.
     #[allow(clippy::result_large_err)]
     let check = |request: &Handshake, response: Response| -> Result<Response, ErrorResponse> {
-        if request.uri().query() == Some(&expected) {
+        let query: HashMap<&str, &str> = request
+            .uri()
+            .query()
+            .unwrap_or_default()
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .collect();
+        if query.get("token") == Some(&token) {
+            client_version = query.get("protocol").and_then(|text| text.parse().ok());
             return Ok(response);
         }
         let mut refusal = ErrorResponse::new(Some("wrong or missing token".into()));
@@ -64,63 +84,92 @@ async fn connection(core: &Core, tcp: TcpStream, token: &str) -> Result<(), tung
         Err(refusal)
     };
     let mut socket = tokio_tungstenite::accept_hdr_async(tcp, check).await?;
+    if client_version != Some(PROTOCOL_VERSION) {
+        // Refused after the handshake: a browser does not show the page why one failed.
+        let theirs = client_version.map_or("none".into(), |version: u32| version.to_string());
+        let reason = format!(
+            "This page speaks protocol {theirs} and `aakaar serve` speaks {PROTOCOL_VERSION}. \
+             Rebuild the older one."
+        );
+        let code = WRONG_VERSION.into();
+        return socket
+            .close(Some(CloseFrame {
+                code,
+                reason: reason.into(),
+            }))
+            .await;
+    }
 
     // Dropping this map when the connection ends stops every stream it started.
     let mut subscriptions: HashMap<u32, Subscription> = HashMap::new();
     let (events, mut outbox) = mpsc::unbounded_channel::<Message>();
+    let mut calls = FuturesUnordered::new();
     loop {
-        let reply = tokio::select! {
-            Some(event) = outbox.recv() => Some(event),
+        let message = tokio::select! {
+            Some(event) = outbox.recv() => {
+                socket.send(event).await?;
+                continue;
+            }
+            Some(reply) = calls.next() => {
+                socket.send(reply).await?;
+                continue;
+            }
             message = socket.next() => match message.transpose()? {
                 None | Some(Message::Close(_)) => return Ok(()),
-                Some(Message::Text(body)) => match serde_json::from_str(&body) {
-                    Ok(message) => handle(core, message, &mut subscriptions, &events).await,
-                    Err(error) => Some(text(json!({ "error": error.to_string() }))),
-                },
-                Some(_) => None,
+                Some(message) => message,
             },
         };
-        if let Some(reply) = reply {
-            socket.send(reply).await?;
-        }
+        let Ok(Envelope { id, message }) = serde_json::from_slice(&message.into_data()) else {
+            eprintln!("ignored a message that is not in the protocol");
+            continue;
+        };
+        let answer = match message {
+            ClientMessage::Call { request } => {
+                // Polled once here, so that calls take their places in the order they came.
+                // One that has to wait must not hold up the connection.
+                let mut call = Box::pin(async move { reply(id, core.call(request).await) });
+                match poll!(&mut call) {
+                    std::task::Poll::Ready(reply) => reply,
+                    std::task::Poll::Pending => {
+                        calls.push(call);
+                        continue;
+                    }
+                }
+            }
+            ClientMessage::Subscribe { stream } => {
+                let events = events.clone();
+                let opened = core.open(stream, move |event| {
+                    let _ = events.send(match event {
+                        Event::Json(event) => text(json!({ "id": id, "event": event })),
+                        // Bytes travel as a binary message that starts with the id.
+                        Event::Bytes(bytes) => {
+                            Message::binary([&id.to_le_bytes(), &bytes[..]].concat())
+                        }
+                    });
+                });
+                reply(
+                    id,
+                    opened.map(|subscription| {
+                        let stream = subscription.id;
+                        subscriptions.insert(stream, subscription);
+                        json!(stream)
+                    }),
+                )
+            }
+            ClientMessage::Unsubscribe { stream } => {
+                subscriptions.remove(&stream);
+                reply(id, Ok(Value::Null))
+            }
+        };
+        socket.send(answer).await?;
     }
 }
 
-async fn handle(
-    core: &Core,
-    message: ClientMessage,
-    subscriptions: &mut HashMap<u32, Subscription>,
-    events: &mpsc::UnboundedSender<Message>,
-) -> Option<Message> {
-    match message {
-        ClientMessage::Call { id, request } => Some(text(match core.handle(request).await {
-            Ok(result) => json!({ "id": id, "result": result }),
-            Err(error) => json!({ "id": id, "error": error.to_string() }),
-        })),
-        ClientMessage::Subscribe { id, stream } => {
-            let events = events.clone();
-            let send = move |event| {
-                let _ = events.send(match event {
-                    Event::Json(event) => text(json!({ "id": id, "event": event })),
-                    // Bytes travel as a binary message that starts with the id.
-                    Event::Bytes(bytes) => {
-                        Message::binary([&id.to_le_bytes(), &bytes[..]].concat())
-                    }
-                });
-            };
-            match core.subscribe(stream, send) {
-                Ok(subscription) => {
-                    subscriptions.insert(id, subscription);
-                    None
-                }
-                Err(error) => Some(text(json!({ "id": id, "error": error.to_string() }))),
-            }
-        }
-        ClientMessage::Unsubscribe { id } => {
-            subscriptions.remove(&id);
-            None
-        }
-    }
+fn reply(id: u32, result: Result<Value, ErrorInfo>) -> Message {
+    text(match result {
+        Ok(result) => json!({ "id": id, "result": result }),
+        Err(error) => json!({ "id": id, "error": error }),
+    })
 }
 
 fn text(value: serde_json::Value) -> Message {

@@ -4,7 +4,7 @@
 //! outstanding the core stops reading, the pipe fills and the program in the shell waits.
 //! Without this a large `cat` would pile up in memory.
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -63,12 +63,13 @@ fn size(cols: u16, rows: u16) -> PtySize {
 }
 
 impl Terminal {
+    /// Returns the terminal and the way to write to it.
     pub fn open(
         cols: u16,
         rows: u16,
         frame: Duration,
         send: impl Fn(Vec<u8>) + Send + 'static,
-    ) -> std::io::Result<Self> {
+    ) -> io::Result<(Self, Box<dyn Write + Send>)> {
         let mut shell = CommandBuilder::new_default_prog();
         shell.env("TERM", "xterm-256color");
         shell.env("COLORTERM", "truecolor");
@@ -80,8 +81,12 @@ impl Terminal {
         size: PtySize,
         frame: Duration,
         send: impl Fn(Vec<u8>) + Send + 'static,
-    ) -> std::io::Result<Self> {
+    ) -> io::Result<(Self, Box<dyn Write + Send>)> {
         let mut process = Sandbox::spawn(Profile::UserShell, command, Stdio::Pty(size))?;
+        let writer = process
+            .writer
+            .take()
+            .ok_or_else(|| io::Error::other("no input"))?;
         let shared = Arc::<Shared>::default();
         if let Some(reader) = process.reader.take() {
             let shared = shared.clone();
@@ -89,23 +94,15 @@ impl Terminal {
         }
         let sender = shared.clone();
         std::thread::spawn(move || send_frames(&sender, frame, send));
-        Ok(Self {
-            process: Mutex::new(process),
-            shared,
-        })
+        let process = Mutex::new(process);
+        Ok((Self { process, shared }, writer))
     }
 
-    pub fn input(&self, data: &str) -> std::io::Result<()> {
-        let mut process = self.process();
-        process.writer.write_all(data.as_bytes())?;
-        process.writer.flush()
-    }
-
-    pub fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()> {
+    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         match &self.process().pty {
             Some(pty) => pty
                 .resize(size(cols, rows))
-                .map_err(|error| std::io::Error::other(error.to_string())),
+                .map_err(|error| io::Error::other(error.to_string())),
             None => Ok(()),
         }
     }
@@ -170,16 +167,14 @@ mod tests {
     use crate::sandbox::family_of;
     use std::sync::mpsc::{Receiver, channel};
 
-    fn open(script: &str) -> (Terminal, Receiver<Vec<u8>>) {
+    fn open(script: &str) -> (Terminal, Box<dyn Write + Send>, Receiver<Vec<u8>>) {
         let mut command = CommandBuilder::new("sh");
         command.args(["-c", script]);
         let (tx, rx) = channel();
         let frame = Duration::from_millis(16);
         let send = move |bytes| drop(tx.send(bytes));
-        (
-            Terminal::start(command, size(80, 24), frame, send).unwrap(),
-            rx,
-        )
+        let (terminal, writer) = Terminal::start(command, size(80, 24), frame, send).unwrap();
+        (terminal, writer, rx)
     }
 
     fn read_until(rx: &Receiver<Vec<u8>>, text: &str) -> String {
@@ -193,15 +188,15 @@ mod tests {
 
     #[test]
     fn carries_input_and_size() {
-        let (terminal, rx) = open("read line; echo got $line; stty size; read again");
+        let (terminal, mut input, rx) = open("read line; echo got $line; stty size; read again");
         terminal.resize(101, 33).unwrap();
-        terminal.input("hello\n").unwrap();
+        input.write_all(b"hello\n").unwrap();
         assert!(read_until(&rx, "33 101").contains("got hello"));
     }
 
     #[test]
     fn stops_reading_until_output_is_acknowledged() {
-        let (terminal, rx) = open("head -c 5000000 /dev/zero | tr '\\0' x; echo; echo END");
+        let (terminal, _input, rx) = open("head -c 5000000 /dev/zero | tr '\\0' x; echo; echo END");
         let quiet = Duration::from_millis(400);
         let mut received = 0;
         while let Ok(bytes) = rx.recv_timeout(quiet) {
@@ -223,7 +218,7 @@ mod tests {
     fn dropping_it_ends_background_and_stubborn_children() {
         // One job in its own process group, and one that ignores the hang-up signal.
         let script = "set -m; sleep 987 & (trap '' HUP; sleep 988) & echo ready; sleep 989";
-        let (terminal, rx) = open(script);
+        let (terminal, _input, rx) = open(script);
         read_until(&rx, "ready");
         let session = terminal.process().id().unwrap();
         assert!(family_of(session).len() >= 4);

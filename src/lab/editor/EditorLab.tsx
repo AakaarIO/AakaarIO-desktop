@@ -2,7 +2,6 @@ import { hasIdleCallback } from "./idle"; // First, see `idle.ts`.
 import { EditorView } from "codemirror";
 import { useEffect, useRef, useState } from "react";
 import { lab } from "../client";
-import { inOrder } from "../inOrder";
 import { sleep } from "../terminal/measure";
 import { compareTyping, measureLargeFile, sampleCode } from "./largeFiles";
 import { mount, setups } from "./mount";
@@ -55,11 +54,13 @@ export function EditorLab() {
         closers.push(merge.close);
         if (measure) add(await merge.tryButtons());
         if (root) {
-          const server = showLanguageServer(right.current!, root);
+          const server = await showLanguageServer(right.current!, root);
           closers.push(server.close);
           if (measure) add(await server.tryIt());
         } else if (query.has("keys")) {
-          const save = inOrder((text: string) => lab.call({ cmd: "lab_report", text }));
+          let last: Promise<unknown> = Promise.resolve();
+          const save = (text: string) =>
+            (last = last.then(() => lab.call({ cmd: "lab_report", text })));
           const listener = EditorView.updateListener.of(({ state, docChanged }) => {
             if (docChanged) void save(state.doc.toString());
           });

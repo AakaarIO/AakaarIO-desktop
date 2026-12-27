@@ -35,7 +35,7 @@ impl Sandbox {
                 let child = pty.slave.spawn_command(command).map_err(other)?;
                 Ok(SandboxedProcess {
                     reader: Some(pty.master.try_clone_reader().map_err(other)?),
-                    writer: pty.master.take_writer().map_err(other)?,
+                    writer: Some(pty.master.take_writer().map_err(other)?),
                     pty: Some(pty.master),
                     child: Some(child),
                 })
@@ -57,7 +57,7 @@ impl Sandbox {
                 let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
                 Ok(SandboxedProcess {
                     reader: Some(Box::new(stdout)),
-                    writer: Box::new(stdin),
+                    writer: Some(Box::new(stdin)),
                     pty: None,
                     child: Some(Box::new(child)),
                 })
@@ -73,7 +73,7 @@ fn other(error: impl std::fmt::Display) -> io::Error {
 /// Dropping this ends the process and everything else in its session or group.
 pub struct SandboxedProcess {
     pub reader: Option<Box<dyn Read + Send>>,
-    pub writer: Box<dyn Write + Send>,
+    pub writer: Option<Box<dyn Write + Send>>,
     pub pty: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
 }

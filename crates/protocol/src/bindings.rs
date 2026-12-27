@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use ts_rs::{Config, TS};
 
-use crate::{AppInfo, Commands, Request, Stream, Streams, Tick};
+use crate::{
+    AppInfo, Commands, ErrorCode, ErrorInfo, PROTOCOL_VERSION, Request, Stream, Streams, Tick,
+};
 
 /// Every generated file and what it should contain.
 pub fn files() -> Vec<(PathBuf, String)> {
@@ -18,7 +20,10 @@ pub fn files() -> Vec<(PathBuf, String)> {
                 Commands::decl(&cfg),
                 Stream::decl(&cfg),
                 Streams::decl(&cfg),
+                format!("const PROTOCOL_VERSION = {PROTOCOL_VERSION};"),
                 AppInfo::decl(&cfg),
+                ErrorInfo::decl(&cfg),
+                ErrorCode::decl(&cfg),
                 Tick::decl(&cfg),
             ],
         ),

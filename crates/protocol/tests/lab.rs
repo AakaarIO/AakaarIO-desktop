@@ -4,10 +4,8 @@ use aakaar_protocol::{Request, Stream};
 
 const COMMANDS: &[&str] = &[
     r#"{"cmd":"preview_start","upstream":5173}"#,
-    r#"{"cmd":"terminal_input","data":"x"}"#,
-    r#"{"cmd":"terminal_resize","cols":80,"rows":24}"#,
-    r#"{"cmd":"terminal_ack","bytes":1}"#,
-    r#"{"cmd":"lsp_send","message":"{}"}"#,
+    r#"{"cmd":"terminal_resize","id":1,"cols":80,"rows":24}"#,
+    r#"{"cmd":"terminal_ack","id":1,"bytes":1}"#,
     r#"{"cmd":"lab_report","text":"x"}"#,
 ];
 const STREAMS: &[&str] = &[

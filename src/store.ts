@@ -15,10 +15,10 @@ export const useApp = create<AppState>()((set) => ({
   tick: 0,
   error: null,
   connect(core) {
-    core.call({ cmd: "app_info" }).then(
-      (info) => set({ info, error: null }),
-      (error) => set({ error: String(error) }),
-    );
-    return core.subscribe({ stream: "tick" }, ({ count }) => set({ tick: count }));
+    const fail = (error: Error) => set({ error: error.message });
+    core.call({ cmd: "app_info" }).then((info) => set({ info, error: null }), fail);
+    const ticks = core.subscribe({ stream: "tick" }, ({ count }) => set({ tick: count }));
+    ticks.catch(fail);
+    return () => void ticks.then((ticks) => ticks.stop(), () => {});
   },
 }));

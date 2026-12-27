@@ -1,6 +1,5 @@
 import { LSPClient, languageServerExtensions, type Transport } from "@codemirror/lsp-client";
 import { lab } from "../client";
-import { inOrder } from "../inOrder";
 import { sleep } from "../terminal/measure";
 import { mount, setups } from "./mount";
 
@@ -14,8 +13,8 @@ console.log(total);
 `;
 
 /** A file checked by the language server that the core starts in `folder`. */
-export function showLanguageServer(host: HTMLElement, folder: string) {
-  const server = connect(folder);
+export async function showLanguageServer(host: HTMLElement, folder: string) {
+  const server = await connect(folder);
   const client = new LSPClient({
     rootUri: `file://${folder}`,
     extensions: languageServerExtensions(),
@@ -71,31 +70,17 @@ export function showLanguageServer(host: HTMLElement, folder: string) {
   };
 }
 
-function connect(root: string) {
+async function connect(root: string) {
   const handlers = new Set<(message: string) => void>();
-  const stop = lab.subscribe({ stream: "lsp", root }, (message) => {
+  const server = await lab.subscribe({ stream: "lsp", root }, (message) => {
     for (const handler of handlers) handler(message);
   });
-  // The first message may arrive before the server has started, so it is retried.
-  let running = false;
-  const deliver = inOrder(async (message: string) => {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await lab.call({ cmd: "lsp_send", message });
-        running = true;
-        return;
-      } catch (error) {
-        if (running || attempt === 100) throw error;
-        await sleep(20);
-      }
-    }
-  });
   const transport: Transport = {
-    send: (message) => void deliver(message),
+    send: (message) => void server.write(message),
     subscribe: (handler) => void handlers.add(handler),
     unsubscribe: (handler) => void handlers.delete(handler),
   };
-  return { transport, stop };
+  return { transport, stop: server.stop };
 }
 
 async function until<T>(test: () => T, limit = 20_000): Promise<NonNullable<T>> {

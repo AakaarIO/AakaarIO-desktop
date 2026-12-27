@@ -2,7 +2,6 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 use portable_pty::CommandBuilder;
 
@@ -10,15 +9,20 @@ use crate::sandbox::{Profile, Sandbox, SandboxedProcess, Stdio};
 
 /// Dropping it ends the server.
 pub struct LanguageServer {
-    process: Mutex<SandboxedProcess>,
+    _process: SandboxedProcess,
 }
 
 impl LanguageServer {
+    /// Returns the server and the way to write to it.
     pub fn start(
         command: CommandBuilder,
         send: impl Fn(String) + Send + 'static,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(Self, Box<dyn Write + Send>)> {
         let mut process = Sandbox::spawn(Profile::LanguageServer, command, Stdio::Pipes)?;
+        let writer = process
+            .writer
+            .take()
+            .ok_or_else(|| io::Error::other("no input"))?;
         if let Some(reader) = process.reader.take() {
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(reader);
@@ -27,9 +31,7 @@ impl LanguageServer {
                 }
             });
         }
-        Ok(Self {
-            process: Mutex::new(process),
-        })
+        Ok((Self { _process: process }, writer))
     }
 
     /// The spike's server: `typescript-language-server`, or any script that speaks LSP when
@@ -43,16 +45,11 @@ impl LanguageServer {
         command.cwd(root);
         Ok(command)
     }
+}
 
-    pub fn send(&self, message: &str) -> io::Result<()> {
-        let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
-        write!(
-            process.writer,
-            "Content-Length: {}\r\n\r\n{message}",
-            message.len()
-        )?;
-        process.writer.flush()
-    }
+/// One message as the server expects it: its length in bytes, an empty line, the text.
+pub fn frame(message: String) -> Vec<u8> {
+    format!("Content-Length: {}\r\n\r\n{message}", message.len()).into_bytes()
 }
 
 /// Reads one message: headers, an empty line, then `Content-Length` bytes.
@@ -75,7 +72,9 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     }
     let length: u64 = length.ok_or_else(|| io::Error::other("message without a length"))?;
     let mut body = String::new();
-    reader.take(length).read_to_string(&mut body)?;
+    if reader.take(length).read_to_string(&mut body)? as u64 != length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(Some(body))
 }
 
@@ -90,6 +89,9 @@ mod tests {
         assert_eq!(read_message(&mut reader).unwrap().unwrap(), "\"é\"");
         assert_eq!(read_message(&mut reader).unwrap().unwrap(), "{}");
         assert!(read_message(&mut reader).unwrap().is_none());
+
+        let mut cut_off = io::Cursor::new("Content-Length: 9\r\n\r\n{}");
+        assert!(read_message(&mut cut_off).is_err());
     }
 
     #[cfg(unix)]
@@ -98,8 +100,9 @@ mod tests {
         // `cat` sends every framed message straight back.
         let (tx, rx) = std::sync::mpsc::channel();
         let echo = CommandBuilder::new("cat");
-        let server = LanguageServer::start(echo, move |message| drop(tx.send(message))).unwrap();
-        server.send("{\"id\":1}").unwrap();
+        let send = move |message| drop(tx.send(message));
+        let (_server, mut input) = LanguageServer::start(echo, send).unwrap();
+        input.write_all(&frame("{\"id\":1}".into())).unwrap();
         let reply = rx.recv_timeout(std::time::Duration::from_secs(5));
         assert_eq!(reply.unwrap(), "{\"id\":1}");
     }
