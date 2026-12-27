@@ -1,6 +1,7 @@
 import { type Action, run } from "./action";
 import * as editor from "./editor/actions";
 import * as files from "./files/actions";
+import * as search from "./search/actions";
 import { keyOf } from "./keys";
 import { useApp } from "./store";
 import * as window from "./window/actions";
@@ -8,6 +9,7 @@ import * as window from "./window/actions";
 /** Every action there is, in the order the palette shows them. */
 export const actions: Action[] = [
   ...Object.values(files),
+  ...Object.values(search),
   ...Object.values(editor),
   ...Object.values(window),
 ];

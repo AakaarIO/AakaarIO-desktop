@@ -5,7 +5,8 @@ import { core } from "../core";
 import { openFile } from "../editor/tabs";
 import { expand } from "../files/tree";
 import { openProject } from "../project";
-import { useApp } from "../store";
+import { setQuery, useSearch } from "../search/search";
+import { setLayout, useApp } from "../store";
 import { openFolder } from "../window/actions";
 import { lab } from "./client";
 import { sampleCode, typeInMiddle } from "./typing";
@@ -15,7 +16,7 @@ let started = false;
 
 /**
  * The real app, driven by a script: `?lab=app&project=<folder>` and then `&tree=<folder in it>` to
- * time scrolling, `&type=1` to time typing in a file of 50,000 lines, `&dialog=1` to open the
+ * time scrolling, `&type=1` to time typing in a file of 50,000 lines (with `&search=1` too, while searches run), `&dialog=1` to open the
  * folder dialog. The results are in `lab-report.json` in the data folder.
  */
 export function AppLab() {
@@ -36,7 +37,10 @@ async function drive() {
   await wait(1000);
   await openProject(query.get("project")!);
   if (query.has("type")) {
-    await report({ typing: [await typing("large-1.ts"), await typing("large-2.ts")] });
+    const files = [await typing("large-1.ts"), await typing("large-2.ts")];
+    if (!query.has("search")) return report({ typing: files });
+    const { theView } = await import("../editor/documents");
+    await report({ typing: files, searching: await whileSearching(() => typeInMiddle(theView)) });
   }
   if (query.has("tree")) await report(await scrolling(query.get("tree")!));
   if (query.has("dialog")) await run(openFolder);
@@ -61,6 +65,19 @@ async function typing(path: string) {
   const soon = await typeInMiddle(theView);
   await wait(4000);
   return { open_ms, soon, later: await typeInMiddle(theView) };
+}
+
+/** Searches for something else again and again, with the results on the screen. */
+async function whileSearching<T>(work: () => Promise<T>) {
+  setLayout({ panel: "search" });
+  await wait(300);
+  const words = ["return", "zebraCrossing", "price", "order", "notInAnyFile"];
+  let searches = 0;
+  const next = () => setQuery({ text: words[searches++ % words.length]! });
+  const timer = setInterval(next, 200);
+  const result = await work();
+  clearInterval(timer);
+  return { searches, lines: useSearch.getState().files.length, ...result };
 }
 
 async function scrolling(folder: string) {

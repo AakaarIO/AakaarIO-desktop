@@ -32,14 +32,6 @@ export const showFiles: Action = {
   run: () => showPanel("files"),
 };
 
-export const showSearch: Action = {
-  id: "window.search",
-  title: "Search in files",
-  key: "Mod+Shift+F",
-  available: inProject,
-  run: () => showPanel("search"),
-};
-
 export const showGit: Action = {
   id: "window.git",
   title: "Show Git changes",

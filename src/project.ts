@@ -4,6 +4,7 @@ import type { FilesChanged } from "./core/bindings";
 import * as tabs from "./editor/tabs";
 import * as tree from "./files/tree";
 import { queue } from "./queue";
+import { resetSearch } from "./search/search";
 import { fail, LAYOUT, type Layout, loadStart, useApp } from "./store";
 import { focusArea } from "./window/areas";
 
@@ -103,6 +104,7 @@ async function close() {
   await tabs.closeTabs();
   useApp.setState({ project: null });
   tree.closeTree();
+  resetSearch();
   await core.call({ cmd: "close_project", project: project.id });
 }
 

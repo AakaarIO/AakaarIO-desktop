@@ -1,12 +1,12 @@
 // Generated from crates/protocol by `npm run bindings`. Do not edit.
 
-export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "load_setting", key: string, } | { "cmd": "save_setting", key: string, value: unknown, } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "write", id: number, data: Array<string>, };
+export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "load_setting", key: string, } | { "cmd": "save_setting", key: string, value: unknown, } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "find_files", project: number, query: string, } | { "cmd": "write", id: number, data: Array<string>, };
 
-export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, load_setting: unknown, save_setting: null, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, write: null, };
+export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, load_setting: unknown, save_setting: null, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, find_files: Array<string>, write: null, };
 
-export type Stream = { "stream": "tick" } | { "stream": "files", project: number, };
+export type Stream = { "stream": "tick" } | { "stream": "files", project: number, } | { "stream": "search", project: number, query: SearchQuery, };
 
-export type Streams = { tick: Tick, files: FilesChanged, };
+export type Streams = { tick: Tick, files: FilesChanged, search: SearchResults, };
 
 export const PROTOCOL_VERSION = 1;
 
@@ -18,7 +18,7 @@ export type ErrorInfo = { code: ErrorCode,
  */
 message: string, };
 
-export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "internal";
+export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "bad_pattern" | "internal";
 
 export type Project = { id: number, name: string, 
 /**
@@ -59,5 +59,35 @@ everything: boolean,
  * Why some changes may go unnoticed.
  */
 problem: string | null, };
+
+export type SearchQuery = { text: string, 
+/**
+ * `text` is a regular expression.
+ */
+regex: boolean, match_case: boolean, whole_word: boolean, 
+/**
+ * Patterns as in a `.gitignore`, separated by commas. Empty means every file.
+ */
+include: string, exclude: string, };
+
+export type SearchResults = { files: Array<FileMatches>, end: SearchEnd | null, };
+
+export type SearchEnd = "complete" | "capped";
+
+export type FileMatches = { path: string, lines: Array<LineMatch>, };
+
+export type LineMatch = { 
+/**
+ * Of the first match, both from 1.
+ */
+line: number, column: number, 
+/**
+ * The line without its indent, or a part of it if it is long.
+ */
+text: string, 
+/**
+ * Start and end of each match in `text`.
+ */
+marks: Array<[number, number]>, };
 
 export type Tick = { count: number, };

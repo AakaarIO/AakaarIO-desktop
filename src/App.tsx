@@ -2,6 +2,7 @@ import { Component, type ReactNode, useEffect } from "react";
 import { onKeyDown } from "./actions";
 import { beforeClose } from "./core";
 import { beforeQuit, start } from "./project";
+import { FileFinder } from "./search/FileFinder";
 import { useApp } from "./store";
 import { FolderField } from "./window/FolderField";
 import { Notice } from "./window/Notice";
@@ -47,6 +48,7 @@ export function App() {
     <>
       {project ? <Workspace key={project.id} /> : ready && <Welcome />}
       {overlay === "palette" && <Palette />}
+      {overlay === "files" && project && <FileFinder />}
       {overlay === "folder" && <FolderField />}
       <Notice />
     </>

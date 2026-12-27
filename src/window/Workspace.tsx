@@ -5,9 +5,11 @@ import { EditorArea } from "../editor/EditorArea";
 import { useTabs } from "../editor/tabs";
 import { FileTree } from "../files/FileTree";
 import { collapseFolders, newFile, newFolder } from "../files/actions";
+import { searchInFiles } from "../search/actions";
+import { SearchPanel } from "../search/SearchPanel";
 import { setLayout, useApp } from "../store";
 import { ActionButton } from "./ActionButton";
-import { openPalette, showFiles, showGit, showSearch, toggleDock } from "./actions";
+import { openPalette, showFiles, showGit, toggleDock } from "./actions";
 import { Resizer } from "./Resizer";
 
 /** The window with a project open: a panel on the left, the editor, the terminal, a status bar. */
@@ -63,7 +65,7 @@ function LeftPanel() {
         <PanelButton action={showFiles} shown={panel === "files"}>
           <Files size={15} />
         </PanelButton>
-        <PanelButton action={showSearch} shown={panel === "search"}>
+        <PanelButton action={searchInFiles} shown={panel === "search"}>
           <Search size={15} />
         </PanelButton>
         <PanelButton action={showGit} shown={panel === "git"}>
@@ -90,6 +92,7 @@ function LeftPanel() {
         className="min-h-0 flex-1 outline-none focus-visible:shadow-none"
       >
         {panel === "files" && <FileTree />}
+        {panel === "search" && <SearchPanel />}
       </section>
     </div>
   );

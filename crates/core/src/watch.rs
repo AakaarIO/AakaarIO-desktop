@@ -4,7 +4,7 @@
 //! ignored folders out: `node_modules` alone can hold more folders than the rest together.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, FileType};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher a
 use tokio::sync::{broadcast, watch};
 
 use crate::files::TEMPORARY;
+use crate::finder::FileList;
 use crate::ignored::Ignored;
 
 /// How long to collect changes before reporting them.
@@ -33,6 +34,7 @@ pub struct Watcher {
     changes: broadcast::Sender<Arc<FilesChanged>>,
     live: watch::Receiver<bool>,
     inbox: Sender<Message>,
+    files: Arc<FileList>,
 }
 
 impl Watcher {
@@ -53,9 +55,11 @@ impl Watcher {
         .map_err(io::Error::other)?;
         let (changes, _) = broadcast::channel(64);
         let (is_live, live) = watch::channel(false);
+        let files = Arc::new(FileList::default());
         let work = Work {
             root,
             ignored,
+            files: files.clone(),
             watcher,
             changes: changes.clone(),
         };
@@ -66,14 +70,25 @@ impl Watcher {
             changes,
             live,
             inbox,
+            files,
         })
     }
 
     /// Resolves when the whole project is watched, so nothing after that is missed.
     pub async fn subscribe(&self) -> broadcast::Receiver<Arc<FilesChanged>> {
         let changes = self.changes.subscribe();
-        let _ = self.live.clone().wait_for(|live| *live).await;
+        self.live().await;
         changes
+    }
+
+    /// Every file that Git does not ignore. The first call waits until they are known.
+    pub async fn files(&self) -> Arc<Vec<String>> {
+        self.live().await;
+        self.files.now()
+    }
+
+    async fn live(&self) {
+        let _ = self.live.clone().wait_for(|live| *live).await;
     }
 }
 
@@ -86,13 +101,14 @@ impl Drop for Watcher {
 struct Work {
     root: PathBuf,
     ignored: Arc<Ignored>,
+    files: Arc<FileList>,
     watcher: RecommendedWatcher,
     changes: broadcast::Sender<Arc<FilesChanged>>,
 }
 
 impl Work {
     fn run(mut self, messages: &Receiver<Message>, is_live: &watch::Sender<bool>) {
-        let problem = self.watch(&self.root.clone(), &mut |_| {});
+        let problem = self.watch_all();
         // A `.gitignore` written after its folder was read but before it was watched went
         // unnoticed. From here on, changes are.
         self.ignored.forget();
@@ -134,18 +150,21 @@ impl Work {
             everything = true; // Folders may have joined or left.
         }
         if everything {
-            problem = self.watch(&self.root.clone(), &mut |_| {}).or(problem);
+            problem = self.watch_all().or(problem);
         }
         // A new folder may already have files in it, made before the watch was.
         let folders = changed.iter().filter(|path| is_folder(path));
         let folders: Vec<PathBuf> = folders.cloned().collect();
         for folder in folders {
             if !self.ignored.covers(&folder, true) {
-                let mut found = |path: &Path| {
+                let mut found = |path: &Path, _: FileType| {
                     changed.insert(path.to_path_buf());
                 };
                 problem = self.watch(&folder, &mut found).or(problem);
             }
+        }
+        if !everything {
+            self.list(&changed);
         }
         if everything || problem.is_some() || !changed.is_empty() {
             self.report(changed, everything, problem);
@@ -165,19 +184,51 @@ impl Work {
                 .is_none_or(|folder| folder == self.root || !self.ignored.covers(folder, true))
     }
 
+    /// Watches the project and lists its files.
+    fn watch_all(&mut self) -> Option<String> {
+        let root = self.root.clone();
+        let mut files = Vec::new();
+        let problem = self.watch(&root, &mut |path, kind| {
+            if kind.is_file()
+                && let Ok(inside) = path.strip_prefix(&root)
+            {
+                files.push(name(inside));
+            }
+        });
+        self.files.replace(files);
+        problem
+    }
+
+    /// Brings the list of files up to date with what is on disk at these paths.
+    fn list(&self, changed: &BTreeSet<PathBuf>) {
+        let (mut new, mut gone) = (Vec::new(), Vec::new());
+        for path in changed {
+            let Ok(inside) = path.strip_prefix(&self.root) else {
+                continue;
+            };
+            let kind = fs::symlink_metadata(path).map(|about| about.file_type());
+            match kind {
+                Ok(kind) if kind.is_dir() => {}
+                Ok(kind) if kind.is_file() && !self.ignored.covers(path, false) => {
+                    new.push(name(inside));
+                }
+                _ => gone.push(name(inside)),
+            }
+        }
+        self.files.update(new, &gone);
+    }
+
     /// Watches a folder and everything below it that Git does not ignore, and names what it
     /// finds there. Returns the first problem.
-    fn watch(&mut self, folder: &Path, found: &mut dyn FnMut(&Path)) -> Option<String> {
-        if !cfg!(target_os = "linux") {
-            if folder != self.root {
-                return None; // Part of the one watch on the root.
-            }
-            let watched = self.watcher.watch(folder, RecursiveMode::Recursive);
-            return watched.err().map(|error| error.to_string());
-        }
+    fn watch(&mut self, folder: &Path, found: Visit) -> Option<String> {
+        let one_by_one = cfg!(target_os = "linux");
         let mut problem = None;
         let mut add = |folder: &Path| {
-            let watched = self.watcher.watch(folder, RecursiveMode::NonRecursive);
+            let mode = match one_by_one {
+                true => RecursiveMode::NonRecursive,
+                false => RecursiveMode::Recursive,
+            };
+            let watched = self.watcher.watch(folder, mode);
             if let Err(error) = watched
                 && folder.exists()
                 && problem.is_none()
@@ -185,10 +236,12 @@ impl Work {
                 problem = Some(format!("Not every folder is watched: {error}"));
             }
         };
-        add(folder);
-        walk(folder, &self.ignored, &mut |path, is_folder| {
-            found(path);
-            if is_folder {
+        if one_by_one || folder == self.root {
+            add(folder);
+        }
+        walk(folder, &self.ignored, &mut |path, kind| {
+            found(path, kind);
+            if one_by_one && kind.is_dir() {
                 add(path);
             }
         });
@@ -213,20 +266,23 @@ impl Work {
     }
 }
 
-/// Visits everything below a folder that Git does not ignore, with whether it is a folder.
-/// Links are named but not followed.
-pub fn walk(folder: &Path, ignored: &Ignored, visit: &mut dyn FnMut(&Path, bool)) {
+type Visit<'a> = &'a mut dyn FnMut(&Path, FileType);
+
+/// Visits everything below a folder that Git does not ignore. Links are named but not followed.
+fn walk(folder: &Path, ignored: &Ignored, visit: Visit) {
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
         // A folder that cannot be read, or has just gone, has nothing to show.
         for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let path = entry.path();
-            if entry.file_name() == ".git" || ignored.names(&path, is_folder) {
+            if entry.file_name() == ".git" || ignored.names(&path, kind.is_dir()) {
                 continue;
             }
-            visit(&path, is_folder);
-            if is_folder {
+            visit(&path, kind);
+            if kind.is_dir() {
                 folders.push(path);
             }
         }
@@ -254,7 +310,7 @@ mod tests {
     struct Fixture {
         root: PathBuf,
         changes: broadcast::Receiver<Arc<FilesChanged>>,
-        _watcher: Watcher,
+        watcher: Watcher,
         _dir: tempfile::TempDir,
     }
 
@@ -271,7 +327,7 @@ mod tests {
         Fixture {
             root,
             changes,
-            _watcher: watcher,
+            watcher,
             _dir: dir,
         }
     }
@@ -286,6 +342,11 @@ mod tests {
                 seen.extend(next.unwrap().paths.iter().cloned());
             }
             seen
+        }
+
+        async fn expect_everything(&mut self) {
+            let next = timeout(Duration::from_secs(5), self.changes.recv()).await;
+            assert!(next.unwrap().unwrap().everything);
         }
 
         async fn expect_nothing(&mut self) {
@@ -313,6 +374,14 @@ mod tests {
         project.expect(&["new/deeper/early.ts"]).await;
         fs::write(project.root.join("new/deeper/late.ts"), "").unwrap();
         project.expect(&["new/deeper/late.ts"]).await;
+        let files = project.watcher.files().await;
+        let expected = [
+            ".gitignore",
+            "new/deeper/early.ts",
+            "new/deeper/late.ts",
+            "src/a.ts",
+        ];
+        assert_eq!(*files, expected);
 
         fs::rename(project.root.join("new"), project.root.join("moved")).unwrap();
         project.expect(&["new", "moved"]).await;
@@ -322,6 +391,17 @@ mod tests {
             !seen.iter().any(|path| path.starts_with("new/")),
             "{seen:?}"
         );
+        fs::write(project.root.join("src/.gitignore"), "a.ts\n").unwrap();
+        project.expect_everything().await;
+        fs::remove_file(project.root.join("moved/deeper/late.ts")).unwrap();
+        project.expect(&["moved/deeper/late.ts"]).await;
+        let expected = [
+            ".gitignore",
+            "moved/deeper/after.ts",
+            "moved/deeper/early.ts",
+            "src/.gitignore",
+        ];
+        assert_eq!(*project.watcher.files().await, expected);
     }
 
     #[tokio::test]
@@ -333,8 +413,7 @@ mod tests {
         project.expect_nothing().await;
 
         fs::write(project.root.join(".gitignore"), "").unwrap();
-        let next = timeout(Duration::from_secs(5), project.changes.recv()).await;
-        assert!(next.unwrap().unwrap().everything);
+        project.expect_everything().await;
         fs::write(project.root.join("node_modules/react/index.js"), "x").unwrap();
         project.expect(&["node_modules/react/index.js"]).await;
     }

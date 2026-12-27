@@ -5,7 +5,8 @@ import { FileIcon } from "../files/FileIcon";
 import { nameOf, parent } from "../files/paths";
 import { fail } from "../store";
 import { ActionButton, Key } from "../window/ActionButton";
-import { openFolder, openPalette, showFiles, toggleDock, toggleLeft } from "../window/actions";
+import { goToFile, searchInFiles } from "../search/actions";
+import { openPalette, showFiles, toggleDock } from "../window/actions";
 import { closeFile, compareWithDisk, keepMine, stopComparing, takeTheirs } from "./actions";
 import { closeTab, openFile, type Status, useTabs } from "./tabs";
 
@@ -177,7 +178,7 @@ const Choice = ({ action }: { action: Action }) => (
 function Empty() {
   return (
     <dl className="m-auto grid grid-cols-[auto_auto] items-center gap-x-6 gap-y-2 text-[13px] text-muted">
-      {[openPalette, showFiles, toggleLeft, toggleDock, openFolder].map((action) => (
+      {[goToFile, searchInFiles, showFiles, toggleDock, openPalette].map((action) => (
         <div key={action.id} className="contents">
           <dt>{action.title}</dt>
           <dd className="justify-self-end">

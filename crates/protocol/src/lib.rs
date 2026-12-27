@@ -82,6 +82,12 @@ pub enum Request {
         project: u32,
         path: String,
     },
+    /// Files whose path fits what was typed, best first. At most 100, without the ones that Git
+    /// ignores.
+    FindFiles {
+        project: u32,
+        query: String,
+    },
     /// Input for the process behind a stream. Answered once the process has taken it.
     /// A client sends the next one after that, so everything arrives in order.
     Write {
@@ -114,6 +120,7 @@ pub struct Commands {
     pub create_entry: (),
     pub rename_entry: (),
     pub delete_entry: (),
+    pub find_files: Vec<String>,
     pub write: (),
 }
 
@@ -127,6 +134,11 @@ pub enum Stream {
     Files {
         project: u32,
     },
+    /// Lines that match, in the order of their files. Closing the stream ends the search.
+    Search {
+        project: u32,
+        query: SearchQuery,
+    },
     #[cfg(feature = "lab")]
     #[serde(untagged)]
     #[ts(skip)]
@@ -138,6 +150,7 @@ pub enum Stream {
 pub struct Streams {
     pub tick: Tick,
     pub files: FilesChanged,
+    pub search: SearchResults,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -197,6 +210,51 @@ pub struct FilesChanged {
     pub problem: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+pub struct SearchQuery {
+    pub text: String,
+    /// `text` is a regular expression.
+    pub regex: bool,
+    pub match_case: bool,
+    pub whole_word: bool,
+    /// Patterns as in a `.gitignore`, separated by commas. Empty means every file.
+    pub include: String,
+    pub exclude: String,
+}
+
+/// Some more results. The last event of a search has `end`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+pub struct SearchResults {
+    pub files: Vec<FileMatches>,
+    pub end: Option<SearchEnd>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchEnd {
+    Complete,
+    /// There are more matches than one search shows.
+    Capped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileMatches {
+    pub path: String,
+    pub lines: Vec<LineMatch>,
+}
+
+/// Columns and marks count as JavaScript does, in UTF-16 units.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LineMatch {
+    /// Of the first match, both from 1.
+    pub line: u32,
+    pub column: u32,
+    /// The line without its indent, or a part of it if it is long.
+    pub text: String,
+    /// Start and end of each match in `text`.
+    pub marks: Vec<(u32, u32)>,
+}
+
 /// Why a command or a stream failed.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ErrorInfo {
@@ -223,6 +281,8 @@ pub enum ErrorCode {
     /// Not text in UTF-8, or not a file at all.
     NotText,
     TooLarge,
+    /// The regular expression or a file pattern of a search is wrong. The message says how.
+    BadPattern,
     /// A file, a process or the database failed. The message says how.
     Internal,
 }

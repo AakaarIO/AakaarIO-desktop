@@ -21,7 +21,7 @@ interface AppState {
   project: Project | null;
   layout: Layout;
   /** What lies over the window and takes the keyboard. */
-  overlay: "palette" | "folder" | null;
+  overlay: "palette" | "files" | "folder" | null;
   notice: { text: string; error: boolean } | null;
 }
 

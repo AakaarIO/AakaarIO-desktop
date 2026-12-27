@@ -1,17 +1,14 @@
 import { ChevronRight } from "lucide-react";
-import { type KeyboardEvent, memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, memo, type MouseEvent, useMemo, useRef, useState } from "react";
 import { openFile } from "../editor/tabs";
 import { fail } from "../store";
 import { focusNow } from "../window/areas";
 import { Menu } from "../window/Menu";
+import { ROW, useRows } from "../window/useRows";
 import { deleteEntry, newFile, newFolder, renameEntry } from "./actions";
 import { FileIcon } from "./FileIcon";
 import { parent } from "./paths";
 import { expand, finishNaming, type Row, rowsOf, select, stopNaming, useTree } from "./tree";
-
-const HEIGHT = 24;
-/** Rows drawn above and below what is visible. */
-const MARGIN = 10;
 
 /** Draws only the rows in view, so its cost does not grow with the project. */
 export function FileTree() {
@@ -22,48 +19,18 @@ export function FileTree() {
   const rows = useMemo(() => rowsOf({ folders, expanded, naming }), [folders, expanded, naming]);
   const at = rows.findIndex((row) => (row.naming ? true : !naming && row.path === selected));
 
-  const box = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 0 });
+  const list = useRows(at);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  useLayoutEffect(() => {
-    const element = box.current!;
-    const measure = () => setView({ top: element.scrollTop, height: element.clientHeight });
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  // Keeps the selected row in view.
-  useLayoutEffect(() => {
-    const element = box.current!;
-    if (at < 0) return;
-    const top = at * HEIGHT;
-    if (top < element.scrollTop) element.scrollTop = top;
-    else if (top + HEIGHT > element.scrollTop + element.clientHeight) {
-      element.scrollTop = top + HEIGHT - element.clientHeight;
-    }
-  }, [at]);
-
-  const first = Math.max(0, Math.floor(view.top / HEIGHT) - MARGIN);
-  const count = Math.ceil(view.height / HEIGHT) + 1 + 2 * MARGIN;
-  const last = first + count;
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target !== box.current || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target !== list.box.current || event.ctrlKey || event.metaKey || event.altKey) return;
     const row = rows[at];
-    const page = Math.max(1, Math.floor(view.height / HEIGHT) - 1);
-    const go = (to: number) => select(rows[Math.max(0, Math.min(rows.length - 1, to))]?.path ?? null);
+    const to = list.move(event.key, rows.length);
     const keys: Record<string, () => void> = {
-      ArrowDown: () => go(at + 1),
-      ArrowUp: () => go(at < 0 ? 0 : at - 1),
-      PageDown: () => go(at + page),
-      PageUp: () => go(at - page),
-      Home: () => go(0),
-      End: () => go(rows.length - 1),
       ArrowRight() {
         if (row?.kind !== "folder") return;
         if (!row.open) toggle(row);
-        else if (rows[at + 1]?.depth === row.depth + 1) go(at + 1);
+        else if (rows[at + 1]?.depth === row.depth + 1) select(rows[at + 1]!.path);
       },
       ArrowLeft() {
         if (row?.open) toggle(row);
@@ -72,7 +39,7 @@ export function FileTree() {
       Enter: () => row && activate(row),
       " ": () => row && activate(row),
     };
-    const act = keys[event.key];
+    const act = to === undefined ? keys[event.key] : () => select(rows[to]?.path ?? null);
     if (!act) return;
     event.preventDefault();
     act();
@@ -91,29 +58,25 @@ export function FileTree() {
 
   return (
     <div
-      ref={box}
+      ref={list.box}
       data-focus
       role="tree"
       aria-label="Files"
       tabIndex={0}
-      aria-activedescendant={at >= first && at < last ? `row-${at}` : undefined}
-      onScroll={(event) => {
-        const { scrollTop: top, clientHeight: height } = event.currentTarget;
-        setView({ top, height });
-      }}
+      aria-activedescendant={at >= list.first && at < list.last ? `row-${at}` : undefined}
+      onScroll={list.onScroll}
       onKeyDown={onKeyDown}
       onContextMenu={onContextMenu}
       className="group h-full overflow-x-hidden overflow-y-auto text-[13px] outline-none select-none focus-visible:shadow-none"
     >
-      <div className="relative" style={{ height: rows.length * HEIGHT }}>
-        {rows.slice(first, last).map((row, index) => (
-          // While scrolling, an element that leaves the view is used for a row that enters it.
-          // A name being typed keeps its own.
+      <div className="relative" style={{ height: rows.length * ROW }}>
+        {rows.slice(list.first, list.last).map((row, index) => (
           <TreeRow
-            key={row.naming ? "name" : (first + index) % count}
+            // A name being typed keeps its own element.
+            key={row.naming ? "name" : list.slot(list.first + index)}
             row={row}
-            index={first + index}
-            selected={first + index === at}
+            index={list.first + index}
+            selected={list.first + index === at}
           />
         ))}
       </div>
@@ -152,7 +115,7 @@ const TreeRow = memo(function TreeRow(props: { row: Row; index: number; selected
         select(row.path);
         activate(row);
       }}
-      style={{ top: index * HEIGHT, height: HEIGHT, paddingLeft: 8 + row.depth * 12 }}
+      style={{ top: index * ROW, height: ROW, paddingLeft: 8 + row.depth * 12 }}
       className={`absolute inset-x-0 flex items-center gap-1.5 pr-2 hover:bg-line ${
         selected ? "bg-line group-focus:bg-line-strong group-focus:text-ink-strong" : ""
       } ${row.ignored ? "opacity-50" : ""}`}

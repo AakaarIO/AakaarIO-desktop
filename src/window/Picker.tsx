@@ -1,10 +1,13 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Key } from "./ActionButton";
 import { closeThen, Overlay } from "./Overlay";
 
 export interface Choice {
   id: string;
+  icon?: ReactNode;
   title: string;
+  /** Shown beside the title, with less weight. */
+  detail?: string;
   key?: string;
   disabled?: boolean;
   run: () => unknown;
@@ -16,8 +19,10 @@ export function Picker(props: {
   query: string;
   onQuery: (query: string) => void;
   choices: Choice[];
+  /** Said when there are no choices. */
+  empty?: string;
 }) {
-  const { label, query, onQuery, choices } = props;
+  const { label, query, onQuery, choices, empty = "Nothing found." } = props;
   const [at, setAt] = useState(0);
   const chosen = Math.min(at, choices.length - 1);
   const list = useRef<HTMLDivElement>(null);
@@ -70,11 +75,15 @@ export function Picker(props: {
             onClick={() => pick(choice)}
             className="flex h-8 cursor-default items-center justify-between gap-4 rounded-[var(--radius-md)] px-2.5 aria-disabled:opacity-40 aria-selected:bg-line-strong"
           >
-            <span className="truncate">{choice.title}</span>
+            <span className="flex min-w-0 items-center gap-2">
+              {choice.icon}
+              <span className="shrink-0">{choice.title}</span>
+              {choice.detail && <span className="truncate text-[13px] text-muted">{choice.detail}</span>}
+            </span>
             {choice.key && <Key>{choice.key}</Key>}
           </div>
         ))}
-        {choices.length === 0 && <p className="px-2.5 py-1.5 text-muted">Nothing found.</p>}
+        {choices.length === 0 && <p className="px-2.5 py-1.5 text-muted">{empty}</p>}
       </div>
     </Overlay>
   );

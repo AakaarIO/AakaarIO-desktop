@@ -2,6 +2,7 @@
 
 mod db;
 mod files;
+mod finder;
 mod ignored;
 #[cfg_attr(
     not(feature = "lab"),
@@ -15,6 +16,7 @@ mod input;
 mod lab;
 #[cfg(feature = "lab")]
 mod sandbox;
+mod search;
 mod watch;
 
 use std::collections::HashMap;
@@ -61,6 +63,8 @@ pub enum Error {
     NotText(String),
     #[error("{0} is over 20 MB")]
     TooLarge(String),
+    #[error("{0}")]
+    BadPattern(String),
     #[error("{0}: {1}")]
     File(String, std::io::Error),
     #[error("database: {0}")]
@@ -83,6 +87,7 @@ impl Error {
             Self::Conflict(_) => ErrorCode::Conflict,
             Self::NotText(_) => ErrorCode::NotText,
             Self::TooLarge(_) => ErrorCode::TooLarge,
+            Self::BadPattern(_) => ErrorCode::BadPattern,
             _ => ErrorCode::Internal,
         }
     }
@@ -209,6 +214,11 @@ impl Core {
                         .await?
                 )
             }
+            Request::FindFiles { project, query } => {
+                let files = self.project(project)?.watcher.files().await;
+                let found = spawn_blocking(move || json!(finder::find(&files, &query)));
+                found.await.map_err(std::io::Error::other)?
+            }
             Request::Write { id, data } => json!(self.inputs.write(id, data).await?),
             #[cfg(feature = "lab")]
             Request::Lab(request) => self.lab.handle(request, &self.data_dir).await?,
@@ -260,6 +270,12 @@ impl Core {
                         send(Event::Json(changed));
                     }
                 }))
+            }
+            Stream::Search { project, query } => {
+                let project = self.project(project)?;
+                let files = project.watcher.files().await;
+                let send = move |results| send(Event::Json(json!(results)));
+                Box::new(search::start(&project.root, files, &query, send)?)
             }
             #[cfg(feature = "lab")]
             Stream::Lab(stream) => self.lab.subscribe(id, stream, &self.inputs, send)?,
@@ -466,6 +482,50 @@ mod tests {
         assert!(end.is_none(), "{end:?}");
         let error = core.open(files, |_| {}).await.err().unwrap();
         assert_eq!(error.code, ErrorCode::ProjectGone);
+    }
+
+    #[tokio::test]
+    async fn finds_files_and_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        std::fs::write(root.join(".gitignore"), "dist\n").unwrap();
+        std::fs::write(root.join("cart.ts"), "let cart;\n").unwrap();
+        std::fs::write(root.join("dist/cart.js"), "let cart;\n").unwrap();
+        let core = Core::at(&dir.path().join("data")).unwrap();
+        let open = json!({ "cmd": "open_project", "path": root.display().to_string() });
+        let project = core.call(open).await.unwrap()["id"].clone();
+
+        let find = json!({ "cmd": "find_files", "project": project, "query": "crt" });
+        assert_eq!(core.call(find).await.unwrap(), json!(["cart.ts"]));
+
+        let search = |text: &str| {
+            json!({ "stream": "search", "project": project, "query": {
+                "text": text, "regex": true, "match_case": false, "whole_word": false,
+                "include": "", "exclude": "",
+            } })
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let send = move |event| {
+            if let Event::Json(some) = event {
+                let _ = tx.send(some);
+            }
+        };
+        let _search = core.open(search("c.rt"), send).await.unwrap();
+        let mut files = Vec::new();
+        loop {
+            let patience = Duration::from_secs(5);
+            let some = tokio::time::timeout(patience, rx.recv()).await;
+            let some = some.unwrap().unwrap();
+            files.extend(some["files"].as_array().unwrap().clone());
+            if some["end"] == "complete" {
+                break;
+            }
+        }
+        let line = json!({ "line": 1, "column": 5, "text": "let cart;", "marks": [[4, 8]] });
+        assert_eq!(files, [json!({ "path": "cart.ts", "lines": [line] })]);
+        let error = core.open(search("("), |_| {}).await.err().unwrap();
+        assert_eq!(error.code, ErrorCode::BadPattern);
     }
 
     #[tokio::test(start_paused = true)]

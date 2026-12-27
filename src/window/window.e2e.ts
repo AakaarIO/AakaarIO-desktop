@@ -99,7 +99,7 @@ test("every action is in the palette, and typing its title runs it", async ({ pa
   await runAction(page, "terminal");
   await expect(page.getByRole("region", { name: "Terminal" })).toBeFocused();
   await runAction(page, "search in");
-  await expect(page.getByRole("region", { name: "Search" })).toBeFocused();
+  await expect(page.getByLabel("Search for")).toBeFocused();
   await runAction(page, "left panel");
   await expect(page.getByRole("region", { name: "Search" })).toHaveCount(0);
 });
