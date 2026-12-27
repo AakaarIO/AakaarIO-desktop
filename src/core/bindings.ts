@@ -1,12 +1,12 @@
 // Generated from crates/protocol by `npm run bindings`. Do not edit.
 
-export type Request = { "cmd": "app_info" } | { "cmd": "write", id: number, data: Array<string>, };
+export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "write", id: number, data: Array<string>, };
 
-export type Commands = { app_info: AppInfo, write: null, };
+export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, write: null, };
 
-export type Stream = { "stream": "tick" };
+export type Stream = { "stream": "tick" } | { "stream": "files", project: number, };
 
-export type Streams = { tick: Tick, };
+export type Streams = { tick: Tick, files: FilesChanged, };
 
 export const PROTOCOL_VERSION = 1;
 
@@ -18,6 +18,46 @@ export type ErrorInfo = { code: ErrorCode,
  */
 message: string, };
 
-export type ErrorCode = "bad_request" | "stream_gone" | "internal";
+export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "internal";
+
+export type Project = { id: number, name: string, 
+/**
+ * The folder, as the system writes it.
+ */
+root: string, };
+
+export type RecentProject = { name: string, root: string, 
+/**
+ * The folder is not there now. It may be on a disk that is not connected.
+ */
+missing: boolean, };
+
+export type Entry = { name: string, kind: EntryKind, 
+/**
+ * Git ignores it.
+ */
+ignored: boolean, };
+
+export type EntryKind = "folder" | "file";
+
+export type FileText = { text: string, 
+/**
+ * Identifies this text. A write names the stamp it started from.
+ */
+stamp: string, };
+
+export type FilesChanged = { 
+/**
+ * Created, changed, renamed (both names) or gone.
+ */
+paths: Array<string>, 
+/**
+ * Too much changed to name it; look again at everything.
+ */
+everything: boolean, 
+/**
+ * Why some changes may go unnoticed.
+ */
+problem: string | null, };
 
 export type Tick = { count: number, };

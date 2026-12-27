@@ -45,7 +45,8 @@ async fn subscribe(
             Event::Json(value) => InvokeResponseBody::Json(value.to_string()),
             Event::Bytes(bytes) => InvokeResponseBody::Raw(bytes),
         });
-    })?;
+    });
+    let subscription = subscription.await?;
     let id = subscription.id;
     let mut page = streams.page();
     if page.loads != loads {

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use ts_rs::{Config, TS};
 
 use crate::{
-    AppInfo, Commands, ErrorCode, ErrorInfo, PROTOCOL_VERSION, Request, Stream, Streams, Tick,
+    AppInfo, Commands, Entry, EntryKind, ErrorCode, ErrorInfo, FileText, FilesChanged,
+    PROTOCOL_VERSION, Project, RecentProject, Request, Stream, Streams, Tick,
 };
 
 /// Every generated file and what it should contain.
@@ -24,6 +25,12 @@ pub fn files() -> Vec<(PathBuf, String)> {
                 AppInfo::decl(&cfg),
                 ErrorInfo::decl(&cfg),
                 ErrorCode::decl(&cfg),
+                Project::decl(&cfg),
+                RecentProject::decl(&cfg),
+                Entry::decl(&cfg),
+                EntryKind::decl(&cfg),
+                FileText::decl(&cfg),
+                FilesChanged::decl(&cfg),
                 Tick::decl(&cfg),
             ],
         ),

@@ -2,6 +2,8 @@
 //! Development builds only. Listens on loopback and needs the token it prints.
 
 use std::collections::HashMap;
+use std::pin::Pin;
+use std::task::Poll;
 
 use aakaar_core::{Core, Error, Event, Subscription};
 use aakaar_protocol::{ErrorInfo, PROTOCOL_VERSION};
@@ -36,6 +38,9 @@ enum ClientMessage {
     Subscribe { stream: Value },
     Unsubscribe { stream: u32 },
 }
+
+/// The reply to a message, and the stream it opened.
+type Answer = (Message, Option<(u32, Subscription)>);
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn run(port: u16) -> Result<(), Error> {
@@ -110,7 +115,8 @@ async fn connection(core: &Core, tcp: TcpStream, token: &str) -> Result<(), tung
                 socket.send(event).await?;
                 continue;
             }
-            Some(reply) = calls.next() => {
+            Some((reply, opened)) = calls.next() => {
+                subscriptions.extend(opened);
                 socket.send(reply).await?;
                 continue;
             }
@@ -123,18 +129,9 @@ async fn connection(core: &Core, tcp: TcpStream, token: &str) -> Result<(), tung
             eprintln!("ignored a message that is not in the protocol");
             continue;
         };
-        let answer = match message {
+        let mut call: Pin<Box<dyn Future<Output = Answer> + Send>> = match message {
             ClientMessage::Call { request } => {
-                // Polled once here, so that calls take their places in the order they came.
-                // One that has to wait must not hold up the connection.
-                let mut call = Box::pin(async move { reply(id, core.call(request).await) });
-                match poll!(&mut call) {
-                    std::task::Poll::Ready(reply) => reply,
-                    std::task::Poll::Pending => {
-                        calls.push(call);
-                        continue;
-                    }
-                }
+                Box::pin(async move { (reply(id, core.call(request).await), None) })
             }
             ClientMessage::Subscribe { stream } => {
                 let events = events.clone();
@@ -147,21 +144,27 @@ async fn connection(core: &Core, tcp: TcpStream, token: &str) -> Result<(), tung
                         }
                     });
                 });
-                reply(
-                    id,
-                    opened.map(|subscription| {
-                        let stream = subscription.id;
-                        subscriptions.insert(stream, subscription);
-                        json!(stream)
-                    }),
-                )
+                Box::pin(async move {
+                    match opened.await {
+                        Ok(stream) => (reply(id, Ok(json!(stream.id))), Some((stream.id, stream))),
+                        Err(error) => (reply(id, Err(error)), None),
+                    }
+                })
             }
             ClientMessage::Unsubscribe { stream } => {
                 subscriptions.remove(&stream);
-                reply(id, Ok(Value::Null))
+                Box::pin(async move { (reply(id, Ok(Value::Null)), None) })
             }
         };
-        socket.send(answer).await?;
+        // Polled once here, so that calls take their places in the order they came. One that
+        // has to wait must not hold up the connection.
+        match poll!(&mut call) {
+            Poll::Ready((reply, opened)) => {
+                subscriptions.extend(opened);
+                socket.send(reply).await?;
+            }
+            Poll::Pending => calls.push(call),
+        }
     }
 }
 

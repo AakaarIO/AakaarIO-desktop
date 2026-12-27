@@ -1,6 +1,8 @@
 //! The headless core. The Tauri window and the CLI are both thin clients of [`Core`].
 
 mod db;
+mod files;
+mod ignored;
 #[cfg_attr(
     not(feature = "lab"),
     expect(
@@ -13,15 +15,23 @@ mod input;
 mod lab;
 #[cfg(feature = "lab")]
 mod sandbox;
+mod watch;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry::Vacant;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use aakaar_protocol::{AppInfo, ErrorCode, ErrorInfo, PROTOCOL_VERSION, Request, Stream, Tick};
+use aakaar_protocol::{
+    AppInfo, ErrorCode, ErrorInfo, FilesChanged, PROTOCOL_VERSION, RecentProject, Request, Stream,
+    Tick,
+};
+use files::Project;
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::task::{JoinHandle, spawn_blocking};
 
 /// The app's one name on this computer: the window's identifier and the data folder.
 /// `src-tauri/tauri.conf.json` has to repeat it for the installers; a test compares them.
@@ -37,6 +47,22 @@ pub enum Error {
     BadRequest(serde_json::Error),
     #[error("stream {0} has ended")]
     StreamGone(u32),
+    #[error("project {0} is not open")]
+    ProjectGone(u32),
+    #[error("{0} does not exist")]
+    NotFound(String),
+    #[error("{0} already exists")]
+    AlreadyExists(String),
+    #[error("{0} is outside the project")]
+    OutsideProject(String),
+    #[error("{0} changed on disk")]
+    Conflict(String),
+    #[error("{0} is not a text file")]
+    NotText(String),
+    #[error("{0} is over 20 MB")]
+    TooLarge(String),
+    #[error("{0}: {1}")]
+    File(String, std::io::Error),
     #[error("database: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("{0}")]
@@ -50,6 +76,13 @@ impl Error {
         match self {
             Self::BadRequest(_) => ErrorCode::BadRequest,
             Self::StreamGone(_) => ErrorCode::StreamGone,
+            Self::ProjectGone(_) => ErrorCode::ProjectGone,
+            Self::NotFound(_) => ErrorCode::NotFound,
+            Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
+            Self::OutsideProject(_) => ErrorCode::OutsideProject,
+            Self::Conflict(_) => ErrorCode::Conflict,
+            Self::NotText(_) => ErrorCode::NotText,
+            Self::TooLarge(_) => ErrorCode::TooLarge,
             _ => ErrorCode::Internal,
         }
     }
@@ -64,6 +97,8 @@ impl Error {
 
 pub struct Core {
     data_dir: PathBuf,
+    /// The open ones, by id.
+    projects: Mutex<HashMap<u32, Arc<Project>>>,
     next_stream: AtomicU32,
     inputs: input::Inputs,
     db: Mutex<rusqlite::Connection>,
@@ -96,6 +131,7 @@ impl Core {
         Ok(Self {
             data_dir: data_dir.to_path_buf(),
             db: Mutex::new(db),
+            projects: Mutex::default(),
             next_stream: AtomicU32::new(1),
             inputs: input::Inputs::default(),
             #[cfg(feature = "lab")]
@@ -114,6 +150,64 @@ impl Core {
     pub async fn handle(&self, request: Request) -> Result<Value, Error> {
         Ok(match request {
             Request::AppInfo => serde_json::to_value(self.app_info())?,
+            Request::OpenProject { path } => json!(self.open_project(&path).await?),
+            Request::CloseProject { project } => {
+                let closed = lock(&self.projects).remove(&project);
+                drop(closed);
+                Value::Null
+            }
+            Request::RecentProjects => json!(self.recent_projects()?),
+            Request::LoadState { project, key } => {
+                match db::load_state(&self.db(), project, &key)? {
+                    Some(value) => serde_json::from_str(&value)?,
+                    None => Value::Null,
+                }
+            }
+            Request::SaveState {
+                project,
+                key,
+                value,
+            } => json!(db::save_state(
+                &self.db(),
+                project,
+                &key,
+                &value.to_string()
+            )?),
+            Request::ListFolder { project, path } => {
+                json!(self.files(project, move |files| files.list(&path)).await?)
+            }
+            Request::ReadFile { project, path } => {
+                json!(self.files(project, move |files| files.read(&path)).await?)
+            }
+            Request::WriteFile {
+                project,
+                path,
+                text,
+                stamp,
+            } => {
+                let write = move |files: &Project| files.write(&path, &text, &stamp);
+                json!(self.files(project, write).await?)
+            }
+            Request::CreateEntry {
+                project,
+                path,
+                kind,
+            } => json!(
+                self.files(project, move |files| files.create(&path, kind))
+                    .await?
+            ),
+            Request::RenameEntry { project, from, to } => {
+                json!(
+                    self.files(project, move |files| files.rename(&from, &to))
+                        .await?
+                )
+            }
+            Request::DeleteEntry { project, path } => {
+                json!(
+                    self.files(project, move |files| files.delete(&path))
+                        .await?
+                )
+            }
             Request::Write { id, data } => json!(self.inputs.write(id, data).await?),
             #[cfg(feature = "lab")]
             Request::Lab(request) => self.lab.handle(request, &self.data_dir).await?,
@@ -121,19 +215,19 @@ impl Core {
     }
 
     /// Starts a stream as a client asked for it.
-    pub fn open(
+    pub async fn open(
         &self,
         stream: Value,
         send: impl Fn(Event) + Send + 'static,
     ) -> Result<Subscription, ErrorInfo> {
         let stream = serde_json::from_value(stream).map_err(Error::BadRequest);
-        let result = stream.and_then(|stream| self.subscribe(stream, send));
-        result.map_err(|error| error.info())
+        let result = async { self.subscribe(stream?, send).await };
+        result.await.map_err(|error| error.info())
     }
 
     /// Starts a stream. It is live when this returns, and stops when the [`Subscription`] is
     /// dropped. Must be called inside a Tokio runtime.
-    pub fn subscribe(
+    pub async fn subscribe(
         &self,
         stream: Stream,
         send: impl Fn(Event) + Send + 'static,
@@ -149,10 +243,67 @@ impl Core {
                     send(Event::Json(json!(Tick { count })));
                 }
             })),
+            Stream::Files { project } => {
+                let mut changes = self.project(project)?.watcher.subscribe().await;
+                Task::boxed(tokio::spawn(async move {
+                    loop {
+                        let changed = match changes.recv().await {
+                            Ok(changed) => json!(*changed),
+                            Err(RecvError::Lagged(_)) => json!(FilesChanged {
+                                paths: Vec::new(),
+                                everything: true,
+                                problem: None,
+                            }),
+                            Err(RecvError::Closed) => return, // The project was closed.
+                        };
+                        send(Event::Json(changed));
+                    }
+                }))
+            }
             #[cfg(feature = "lab")]
             Stream::Lab(stream) => self.lab.subscribe(id, stream, &self.inputs, send)?,
         };
         Ok(Subscription { id, _feed: feed })
+    }
+
+    async fn open_project(&self, path: &str) -> Result<aakaar_protocol::Project, Error> {
+        let root = Path::new(path).canonicalize();
+        let root = root.ok().filter(|root| root.is_dir());
+        let root = root.ok_or_else(|| Error::NotFound(path.into()))?;
+        let name = root.file_name().unwrap_or(root.as_os_str());
+        // Every path crosses to the UI as text, so a folder whose name is not text cannot work.
+        let text = root.to_str().ok_or_else(|| Error::NotText(path.into()))?;
+        let project = db::open_project(&self.db(), &name.to_string_lossy(), text)?;
+        if let Vacant(place) = lock(&self.projects).entry(project.id) {
+            place.insert(Arc::new(Project::open(root)?));
+        }
+        Ok(project)
+    }
+
+    fn recent_projects(&self) -> Result<Vec<RecentProject>, Error> {
+        let projects = db::recent_projects(&self.db())?.into_iter();
+        let projects = projects.map(|(name, root)| RecentProject {
+            missing: !Path::new(&root).is_dir(),
+            name,
+            root,
+        });
+        Ok(projects.collect())
+    }
+
+    fn project(&self, id: u32) -> Result<Arc<Project>, Error> {
+        let project = lock(&self.projects).get(&id).cloned();
+        project.ok_or(Error::ProjectGone(id))
+    }
+
+    /// Works on a project's files on a thread that may wait for the disk.
+    async fn files<T: Send + 'static>(
+        &self,
+        project: u32,
+        work: impl FnOnce(&Project) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let project = self.project(project)?;
+        let done = spawn_blocking(move || work(&project)).await;
+        done.map_err(std::io::Error::other)?
     }
 
     pub fn app_info(&self) -> AppInfo {
@@ -221,7 +372,88 @@ mod tests {
             info["data_dir"],
             dir.path().join("new").display().to_string()
         );
-        assert_eq!(core.check_database().unwrap(), 1);
+        assert_eq!(core.check_database().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn remembers_projects_and_their_state() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["one", "two"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let folder = |name: &str| dir.path().join(name).display().to_string();
+        let open = |name: &str| json!({ "cmd": "open_project", "path": folder(name) });
+        let recent = json!({ "cmd": "recent_projects" });
+        let data = dir.path().join("data");
+
+        let core = Core::at(&data).unwrap();
+        let one = core.call(open("one")).await.unwrap();
+        assert_eq!(one["name"], "one");
+        let two = core.call(open("two")).await.unwrap();
+        assert_ne!(one["id"], two["id"]);
+        let again = core.call(open("one/../one")).await.unwrap();
+        assert_eq!(again, one, "the same folder is the same project");
+
+        let load = json!({ "cmd": "load_state", "project": one["id"], "key": "tabs" });
+        assert_eq!(core.call(load.clone()).await.unwrap(), Value::Null);
+        let tabs = json!([{ "path": "a.ts", "cursor": 7 }]);
+        for value in [json!("old"), tabs.clone()] {
+            let save = json!({
+                "cmd": "save_state", "project": one["id"], "key": "tabs", "value": value,
+            });
+            core.call(save).await.unwrap();
+        }
+        drop(core);
+
+        std::fs::remove_dir(dir.path().join("two")).unwrap();
+        let core = Core::at(&data).unwrap();
+        let projects = core.call(recent).await.unwrap();
+        let projects = projects.as_array().unwrap();
+        assert_eq!(projects.len(), 2);
+        assert_eq!(
+            (&projects[0]["name"], &projects[0]["missing"]),
+            (&json!("one"), &json!(false))
+        );
+        assert_eq!(
+            (&projects[1]["name"], &projects[1]["missing"]),
+            (&json!("two"), &json!(true))
+        );
+        let error = core.call(open("two")).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(core.call(open("one")).await.unwrap(), one);
+        assert_eq!(core.call(load).await.unwrap(), tabs);
+    }
+
+    #[tokio::test]
+    async fn a_closed_project_ends_its_streams() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let core = Core::at(&dir.path().join("data")).unwrap();
+        let open = json!({ "cmd": "open_project", "path": root.display().to_string() });
+        let project = core.call(open).await.unwrap()["id"].clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let send = move |event| {
+            if let Event::Json(changed) = event {
+                let _ = tx.send(changed);
+            }
+        };
+        let files = json!({ "stream": "files", "project": project });
+        let _stream = core.open(files.clone(), send).await.unwrap();
+        std::fs::write(root.join("a.ts"), "").unwrap();
+        let patience = Duration::from_secs(5);
+        let changed = tokio::time::timeout(patience, rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(changed["paths"], json!(["a.ts"]));
+
+        let close = json!({ "cmd": "close_project", "project": project });
+        core.call(close).await.unwrap();
+        let end = tokio::time::timeout(patience, rx.recv()).await.unwrap();
+        assert!(end.is_none(), "{end:?}");
+        let error = core.open(files, |_| {}).await.err().unwrap();
+        assert_eq!(error.code, ErrorCode::ProjectGone);
     }
 
     #[tokio::test(start_paused = true)]
@@ -234,7 +466,7 @@ mod tests {
                 let _ = tx.send(tick);
             }
         };
-        let subscription = core.subscribe(Stream::Tick, send).unwrap();
+        let subscription = core.subscribe(Stream::Tick, send).await.unwrap();
         for expected in 1..=3 {
             assert_eq!(rx.recv().await.unwrap()["count"], expected);
         }

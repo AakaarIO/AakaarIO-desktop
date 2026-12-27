@@ -20,6 +20,59 @@ pub const PROTOCOL_VERSION: u32 = 1;
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     AppInfo,
+    /// Opens a folder as a project and puts it first in the list of recent ones.
+    OpenProject {
+        path: String,
+    },
+    CloseProject {
+        project: u32,
+    },
+    /// Most recently opened first.
+    RecentProjects,
+    /// What the UI saved under this key, or null.
+    LoadState {
+        project: u32,
+        key: String,
+    },
+    /// Keeps any JSON for the UI. The core does not look inside.
+    SaveState {
+        project: u32,
+        key: String,
+        #[ts(type = "unknown")]
+        value: serde_json::Value,
+    },
+    /// Paths in a project are relative to its folder, with `/` between names. One level.
+    ListFolder {
+        project: u32,
+        path: String,
+    },
+    ReadFile {
+        project: u32,
+        path: String,
+    },
+    /// Fails with `conflict` if the file is no longer the text that `stamp` was given for.
+    /// Returns the new stamp.
+    WriteFile {
+        project: u32,
+        path: String,
+        text: String,
+        stamp: String,
+    },
+    CreateEntry {
+        project: u32,
+        path: String,
+        kind: EntryKind,
+    },
+    RenameEntry {
+        project: u32,
+        from: String,
+        to: String,
+    },
+    /// Moves it to the system's trash.
+    DeleteEntry {
+        project: u32,
+        path: String,
+    },
     /// Input for the process behind a stream. Answered once the process has taken it.
     /// A client sends the next one after that, so everything arrives in order.
     Write {
@@ -37,6 +90,18 @@ pub enum Request {
 #[derive(TS)]
 pub struct Commands {
     pub app_info: AppInfo,
+    pub open_project: Project,
+    pub close_project: (),
+    pub recent_projects: Vec<RecentProject>,
+    #[ts(type = "unknown")]
+    pub load_state: serde_json::Value,
+    pub save_state: (),
+    pub list_folder: Vec<Entry>,
+    pub read_file: FileText,
+    pub write_file: String,
+    pub create_entry: (),
+    pub rename_entry: (),
+    pub delete_entry: (),
     pub write: (),
 }
 
@@ -45,6 +110,11 @@ pub struct Commands {
 #[serde(tag = "stream", rename_all = "snake_case")]
 pub enum Stream {
     Tick,
+    /// What changed in a project's files, about ten times a second at most. The contents of
+    /// folders that Git ignores are left out.
+    Files {
+        project: u32,
+    },
     #[cfg(feature = "lab")]
     #[serde(untagged)]
     #[ts(skip)]
@@ -55,6 +125,7 @@ pub enum Stream {
 #[derive(TS)]
 pub struct Streams {
     pub tick: Tick,
+    pub files: FilesChanged,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -64,6 +135,54 @@ pub struct AppInfo {
     pub os: String,
     pub arch: String,
     pub data_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct Project {
+    pub id: u32,
+    pub name: String,
+    /// The folder, as the system writes it.
+    pub root: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct RecentProject {
+    pub name: String,
+    pub root: String,
+    /// The folder is not there now. It may be on a disk that is not connected.
+    pub missing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Folder,
+    File,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct Entry {
+    pub name: String,
+    pub kind: EntryKind,
+    /// Git ignores it.
+    pub ignored: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FileText {
+    pub text: String,
+    /// Identifies this text. A write names the stamp it started from.
+    pub stamp: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesChanged {
+    /// Created, changed, renamed (both names) or gone.
+    pub paths: Vec<String>,
+    /// Too much changed to name it; look again at everything.
+    pub everything: bool,
+    /// Why some changes may go unnoticed.
+    pub problem: Option<String>,
 }
 
 /// Why a command or a stream failed.
@@ -81,6 +200,17 @@ pub enum ErrorCode {
     BadRequest,
     /// The stream has ended, or never existed.
     StreamGone,
+    /// No project with this id is open.
+    ProjectGone,
+    NotFound,
+    AlreadyExists,
+    /// The path leads out of the project.
+    OutsideProject,
+    /// The file changed on disk since it was read.
+    Conflict,
+    /// Not text in UTF-8, or not a file at all.
+    NotText,
+    TooLarge,
     /// A file, a process or the database failed. The message says how.
     Internal,
 }
