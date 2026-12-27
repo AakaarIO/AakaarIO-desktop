@@ -226,14 +226,16 @@ mod tests {
 
     #[test]
     fn lists_folders_first_and_marks_what_git_ignores() {
-        let (_dir, project) = project();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
         for folder in [".git", "src", "node_modules/react", "Assets"] {
-            fs::create_dir_all(project.root.join(folder)).unwrap();
+            fs::create_dir_all(root.join(folder)).unwrap();
         }
         for file in ["b.ts", "A.ts", ".env", "node_modules/react/index.js"] {
-            fs::write(project.root.join(file), "").unwrap();
+            fs::write(root.join(file), "").unwrap();
         }
-        fs::write(project.root.join(".gitignore"), "node_modules\n.env\n").unwrap();
+        fs::write(root.join(".gitignore"), "node_modules\n.env\n").unwrap();
+        let project = Project::open(root).unwrap();
         let list = |path: &str| -> Vec<(String, bool)> {
             let entries = project.list(path).unwrap();
             entries.into_iter().map(|e| (e.name, e.ignored)).collect()

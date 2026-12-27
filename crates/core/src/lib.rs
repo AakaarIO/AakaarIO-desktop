@@ -391,6 +391,7 @@ mod tests {
         assert_eq!(one["name"], "one");
         let two = core.call(open("two")).await.unwrap();
         assert_ne!(one["id"], two["id"]);
+        tokio::time::sleep(Duration::from_millis(5)).await; // The order is kept by the clock.
         let again = core.call(open("one/../one")).await.unwrap();
         assert_eq!(again, one, "the same folder is the same project");
 

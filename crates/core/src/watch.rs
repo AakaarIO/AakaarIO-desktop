@@ -93,6 +93,9 @@ struct Work {
 impl Work {
     fn run(mut self, messages: &Receiver<Message>, is_live: &watch::Sender<bool>) {
         let problem = self.watch(&self.root.clone(), &mut |_| {});
+        // A `.gitignore` written after its folder was read but before it was watched went
+        // unnoticed. From here on, changes are.
+        self.ignored.forget();
         is_live.send_replace(true);
         if problem.is_some() {
             self.report(BTreeSet::new(), false, problem);
