@@ -90,7 +90,8 @@ export const test = base.extend<{ core: Core }>({
     await core.start();
     await use(core);
     core.stop();
-    rmSync(core.home, { recursive: true, force: true });
+    // A shell writes its history when it ends, which can be right now. Then it is tried again.
+    rmSync(core.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   },
 });
 
