@@ -1,10 +1,11 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { App, CrashScreen } from "./App";
 import "./styles/app.css";
 
-// Lab screens exist in development, and in builds made with VITE_LAB=1 to test spikes.
-const inLab = import.meta.env.DEV || import.meta.env.VITE_LAB;
+// Only in lab builds (`npm run lab`). In any other build this is false, and the code behind it
+// is left out.
+const inLab = import.meta.env.MODE === "lab";
 const Lab = inLab ? lazy(() => import("./lab")) : undefined;
 const query = new URLSearchParams(location.search);
 const lab = query.get("lab");
@@ -17,7 +18,9 @@ createRoot(document.getElementById("root")!).render(
         <Lab name={lab} />
       </Suspense>
     ) : (
-      <App />
+      <CrashScreen>
+        <App />
+      </CrashScreen>
     )}
   </StrictMode>,
 );

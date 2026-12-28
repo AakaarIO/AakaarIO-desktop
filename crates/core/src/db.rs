@@ -2,23 +2,87 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use aakaar_protocol::Project;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::Error;
 
 /// Applied in order. Entry `n` takes the database from version `n` to `n + 1`.
 /// Never edit an entry that has shipped; add a new one.
-const MIGRATIONS: &[&str] = &["CREATE TABLE projects (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE projects (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
         path TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         opened_at TEXT
-    ) STRICT;"];
+    ) STRICT;",
+    "CREATE TABLE project_state (
+        project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (project, key)
+    ) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
+];
+
+pub fn load_setting(db: &Connection, key: &str) -> Result<Option<String>, Error> {
+    let mut query = db.prepare_cached("SELECT value FROM settings WHERE key = ?1")?;
+    Ok(query.query_row([key], |row| row.get(0)).optional()?)
+}
+
+pub fn save_setting(db: &Connection, key: &str, value: &str) -> Result<(), Error> {
+    let sql = "INSERT INTO settings (key, value) VALUES (?1, ?2)
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value";
+    db.prepare_cached(sql)?.execute((key, value))?;
+    Ok(())
+}
+
+/// Adds a project, or finds it by its folder, and notes that it was opened now.
+pub fn open_project(db: &Connection, name: &str, root: &str) -> Result<Project, Error> {
+    let sql = "INSERT INTO projects (name, path, opened_at)
+        VALUES (?1, ?2, strftime('%Y-%m-%d %H:%M:%f', 'now'))
+        ON CONFLICT (path) DO UPDATE SET opened_at = excluded.opened_at
+        RETURNING id, name, path";
+    let project = db.query_row(sql, (name, root), |row| {
+        Ok(Project {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            root: row.get(2)?,
+        })
+    });
+    Ok(project?)
+}
+
+/// Name and folder of every project that was ever opened, the latest first.
+pub fn recent_projects(db: &Connection) -> Result<Vec<(String, String)>, Error> {
+    let sql = "SELECT name, path FROM projects WHERE opened_at IS NOT NULL
+        ORDER BY opened_at DESC, id DESC";
+    let mut query = db.prepare_cached(sql)?;
+    let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn load_state(db: &Connection, project: u32, key: &str) -> Result<Option<String>, Error> {
+    let sql = "SELECT value FROM project_state WHERE project = ?1 AND key = ?2";
+    let mut query = db.prepare_cached(sql)?;
+    Ok(query
+        .query_row((project, key), |row| row.get(0))
+        .optional()?)
+}
+
+pub fn save_state(db: &Connection, project: u32, key: &str, value: &str) -> Result<(), Error> {
+    let sql = "INSERT INTO project_state (project, key, value) VALUES (?1, ?2, ?3)
+        ON CONFLICT (project, key) DO UPDATE SET value = excluded.value";
+    db.prepare_cached(sql)?.execute((project, key, value))?;
+    Ok(())
+}
 
 pub fn open(path: &Path) -> Result<Connection, Error> {
     let mut db = Connection::open(path)?;
     db.pragma_update(None, "journal_mode", "WAL")?;
+    // Safe with WAL: a power cut can lose the last moments, never break the database.
+    db.pragma_update(None, "synchronous", "NORMAL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     migrate(&mut db, MIGRATIONS)?;
     Ok(db)

@@ -1,8 +1,10 @@
+import { javascript } from "@codemirror/lang-javascript";
+import type { Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { LSPClient, languageServerExtensions, type Transport } from "@codemirror/lsp-client";
-import { core } from "../../core";
-import { inOrder } from "../inOrder";
-import { sleep } from "../terminal/measure";
-import { mount, setups } from "./mount";
+import { look } from "../../editor/theme";
+import { lab } from "../client";
+import { sleep } from "../measure";
 
 const code = `/** Adds two numbers. */
 function add(a: number, b: number) {
@@ -14,17 +16,14 @@ console.log(total);
 `;
 
 /** A file checked by the language server that the core starts in `folder`. */
-export function showLanguageServer(host: HTMLElement, folder: string) {
-  const server = connect(folder);
+export async function showLanguageServer(host: HTMLElement, folder: string) {
+  const server = await connect(folder);
   const client = new LSPClient({
     rootUri: `file://${folder}`,
     extensions: languageServerExtensions(),
   }).connect(server.transport);
   const started = performance.now();
-  const editor = mount(host, code, [
-    setups.full,
-    client.plugin(`file://${folder}/demo.ts`, "typescript"),
-  ]);
+  const editor = mount(host, client.plugin(`file://${folder}/demo.ts`, "typescript"));
   const { view, root } = editor;
 
   /** Moves the pointer over the first `word` after `from` and waits for the tooltip. */
@@ -71,31 +70,32 @@ export function showLanguageServer(host: HTMLElement, folder: string) {
   };
 }
 
-function connect(root: string) {
+function mount(host: HTMLElement, plugin: Extension) {
+  const root = host.attachShadow({ mode: "open" });
+  // CodeMirror underlines mistakes with a `data:` image, which our CSP blocks.
+  const underline = EditorView.theme({
+    ".cm-lintRange-error": {
+      backgroundImage: "none",
+      textDecoration: "underline wavy #e06c75",
+      textUnderlineOffset: "3px",
+    },
+  });
+  const extensions = [javascript({ typescript: true }), look, underline, plugin];
+  const view = new EditorView({ parent: root, root, doc: code, extensions });
+  return { view, root, close: () => view.destroy() };
+}
+
+async function connect(root: string) {
   const handlers = new Set<(message: string) => void>();
-  const stop = core.subscribe({ stream: "lsp", root }, (message) => {
+  const server = await lab.subscribe({ stream: "lsp", root }, (message) => {
     for (const handler of handlers) handler(message);
   });
-  // The first message may arrive before the server has started, so it is retried.
-  let running = false;
-  const deliver = inOrder(async (message: string) => {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await core.call({ cmd: "lsp_send", message });
-        running = true;
-        return;
-      } catch (error) {
-        if (running || attempt === 100) throw error;
-        await sleep(20);
-      }
-    }
-  });
   const transport: Transport = {
-    send: (message) => void deliver(message),
+    send: (message) => void server.write(message),
     subscribe: (handler) => void handlers.add(handler),
     unsubscribe: (handler) => void handlers.delete(handler),
   };
-  return { transport, stop };
+  return { transport, stop: server.stop };
 }
 
 async function until<T>(test: () => T, limit = 20_000): Promise<NonNullable<T>> {

@@ -4,5 +4,13 @@
   "description": "The app's own page may call the core. No remote origin is listed, so nothing else can.",
   "local": true,
   "windows": ["main"],
-  "permissions": ["allow-call", "allow-subscribe", "allow-unsubscribe"]
+  "permissions": [
+    "allow-call",
+    "allow-subscribe",
+    "allow-unsubscribe",
+    "allow-pick-folder",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy"
+  ]
 }

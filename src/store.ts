@@ -1,24 +1,64 @@
 import { create } from "zustand";
-import type { AppInfo } from "./core/bindings";
-import type { CoreClient } from "./core/client";
+import { core } from "./core";
+import type { AppInfo, Project, RecentProject } from "./core/bindings";
 
-interface AppState {
-  info: AppInfo | null;
-  tick: number;
-  error: string | null;
-  /** Loads app info and follows the tick. Returns a function that disconnects. */
-  connect: (core: CoreClient) => () => void;
+export type Panel = "files" | "search" | "git";
+
+/** Kept per project. */
+export interface Layout {
+  panel: Panel;
+  left: number;
+  leftOpen: boolean;
+  dock: number;
+  dockOpen: boolean;
 }
 
-export const useApp = create<AppState>()((set) => ({
+interface AppState {
+  /** Whether it is decided what to start with. */
+  ready: boolean;
+  info: AppInfo | null;
+  recent: RecentProject[];
+  project: Project | null;
+  layout: Layout;
+  /** What lies over the window and takes the keyboard. */
+  overlay: "palette" | "files" | "folder" | "author" | "discard" | null;
+  notice: { text: string; error: boolean } | null;
+}
+
+export const LAYOUT: Layout = {
+  panel: "files",
+  left: 260,
+  leftOpen: true,
+  dock: 240,
+  dockOpen: false,
+};
+
+export const useApp = create<AppState>()(() => ({
+  ready: false,
   info: null,
-  tick: 0,
-  error: null,
-  connect(core) {
-    core.call({ cmd: "app_info" }).then(
-      (info) => set({ info, error: null }),
-      (error) => set({ error: String(error) }),
-    );
-    return core.subscribe({ stream: "tick" }, ({ count }) => set({ tick: count }));
-  },
+  recent: [],
+  project: null,
+  layout: LAYOUT,
+  overlay: null,
+  notice: null,
 }));
+
+export const setLayout = (change: Partial<Layout>) =>
+  useApp.setState(({ layout }) => ({ layout: { ...layout, ...change } }));
+
+export const notify = (text: string) => useApp.setState({ notice: { text, error: false } });
+
+/** For the `catch` of anything the person should hear about. */
+export const fail = (error: unknown) => {
+  const text = error instanceof Error ? error.message : String(error);
+  useApp.setState({ notice: { text, error: true } });
+};
+
+/** What the start screen shows. */
+export async function loadStart() {
+  const [info, recent] = await Promise.all([
+    core.call({ cmd: "app_info" }),
+    core.call({ cmd: "recent_projects" }),
+  ]);
+  useApp.setState({ info, recent });
+}

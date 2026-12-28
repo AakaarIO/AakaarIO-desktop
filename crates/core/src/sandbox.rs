@@ -2,6 +2,8 @@
 //! (Architecture section 13) must not need a change anywhere else.
 
 use std::io::{self, Read, Write};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -11,6 +13,7 @@ pub enum Profile {
     /// The user's own shell: never restricted, never used by the agent.
     UserShell,
     /// Reads the project and its dependencies.
+    #[cfg(feature = "lab")]
     LanguageServer,
 }
 
@@ -18,6 +21,7 @@ pub enum Stdio {
     /// A new pseudo-terminal; the process leads its own session.
     Pty(PtySize),
     /// Plain pipes, with stderr passed on; the process leads its own group.
+    #[cfg(feature = "lab")]
     Pipes,
 }
 
@@ -35,11 +39,12 @@ impl Sandbox {
                 let child = pty.slave.spawn_command(command).map_err(other)?;
                 Ok(SandboxedProcess {
                     reader: Some(pty.master.try_clone_reader().map_err(other)?),
-                    writer: pty.master.take_writer().map_err(other)?,
+                    writer: Some(pty.master.take_writer().map_err(other)?),
                     pty: Some(pty.master),
                     child: Some(child),
                 })
             }
+            #[cfg(feature = "lab")]
             Stdio::Pipes => {
                 let mut argv = command.get_argv().iter();
                 let program = argv.next().ok_or_else(|| other("no program to start"))?;
@@ -57,7 +62,7 @@ impl Sandbox {
                 let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
                 Ok(SandboxedProcess {
                     reader: Some(Box::new(stdout)),
-                    writer: Box::new(stdin),
+                    writer: Some(Box::new(stdin)),
                     pty: None,
                     child: Some(Box::new(child)),
                 })
@@ -70,10 +75,23 @@ fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
+/// How many processes are being ended now.
+static ENDING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// What gets the hang-up signal has this long to end by itself.
+const GRACE: Duration = Duration::from_millis(300);
+
+/// Waits until every process that was dropped is gone, but not for longer than `limit`.
+pub fn wait_until_ended(limit: Duration) {
+    let (ending, changed) = &ENDING;
+    let count = ending.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = changed.wait_timeout_while(count, limit, |count| *count > 0);
+}
+
 /// Dropping this ends the process and everything else in its session or group.
 pub struct SandboxedProcess {
     pub reader: Option<Box<dyn Read + Send>>,
-    pub writer: Box<dyn Write + Send>,
+    pub writer: Option<Box<dyn Write + Send>>,
     pub pty: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
 }
@@ -90,6 +108,13 @@ impl Drop for SandboxedProcess {
         let Some(mut child) = self.child.take() else {
             return;
         };
+        let change = |by: isize| {
+            let (ending, changed) = &ENDING;
+            let mut count = ending.lock().unwrap_or_else(PoisonError::into_inner);
+            *count = count.saturating_add_signed(by);
+            changed.notify_all();
+        };
+        change(1);
         // Its own thread: the grace period must not block the caller.
         std::thread::spawn(move || {
             #[cfg(target_os = "linux")]
@@ -97,12 +122,34 @@ impl Drop for SandboxedProcess {
                 use rustix::process::Signal;
                 // A shell's jobs have their own groups, so one group is not enough.
                 signal_family(leader, Signal::HUP);
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                signal_family(leader, Signal::KILL);
+                if !ends_within(GRACE, leader, &mut *child) {
+                    signal_family(leader, Signal::KILL);
+                    ends_within(GRACE, leader, &mut *child);
+                }
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            // Not if it is gone: another process may have its number by now.
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            change(-1);
         });
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ends_within(limit: Duration, leader: u32, child: &mut dyn Child) -> bool {
+    let end = std::time::Instant::now() + limit;
+    loop {
+        // Asking also removes a leader that has ended from the list of processes.
+        let _ = child.try_wait();
+        if family_of(leader).is_empty() {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 

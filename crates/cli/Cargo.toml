@@ -12,6 +12,9 @@ workspace = true
 name = "aakaar"
 path = "src/main.rs"
 
+[features]
+lab = ["aakaar-core/lab"]
+
 [dependencies]
 aakaar-core.workspace = true
 aakaar-protocol.workspace = true

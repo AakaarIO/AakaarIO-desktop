@@ -6,6 +6,7 @@ export default defineConfig({
   testMatch: "**/*.e2e.ts",
   timeout: 30_000,
   use: {
+    actionTimeout: 5_000,
     // Set CHROMIUM_PATH to use an installed browser instead of Playwright's download.
     launchOptions: { executablePath: process.env.CHROMIUM_PATH },
   },
