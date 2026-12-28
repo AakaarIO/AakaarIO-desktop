@@ -237,8 +237,12 @@ def main():
             cold.append(milliseconds)
             disk.append(read)
         state = project_was_open(normal)
-        # The middle one of three: now and then a start needs 40 MB more than the others.
-        opened = sorted((start(normal, 12, state)[1] for _ in range(3)), key=lambda memory: sum(memory.values()))
+        opened = []
+        for _ in range(3):
+            # As if a file was changed since the last time: Git's state is then read twice.
+            (PROJECT / "package.json").touch()
+            opened.append(start(normal, 12, state)[1])
+        opened.sort(key=lambda memory: sum(memory.values()))
         full = opened[1]
         if "sh" not in full:
             sys.exit("the project with its terminal did not open")
