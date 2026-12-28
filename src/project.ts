@@ -6,6 +6,7 @@ import * as tree from "./files/tree";
 import { queue } from "./queue";
 import { resetSearch } from "./search/search";
 import { fail, LAYOUT, type Layout, loadStart, useApp } from "./store";
+import { closeTerminals, newTerminal } from "./terminal/terminals";
 import { focusArea } from "./window/areas";
 
 /** What to end when the project closes. */
@@ -76,6 +77,7 @@ async function open(path: string) {
   await tree.openTree(id, expanded ?? []);
   useApp.setState({ project, layout: { ...LAYOUT, ...layout } });
   tabs.openTabs({ open: open ?? [], active, places: places ?? {} })?.catch(fail);
+  if (useApp.getState().layout.dockOpen) newTerminal(); // Shells do not outlive the app.
   focusArea("files");
   core.call({ cmd: "save_setting", key: LAST, value: project.root }).catch(fail);
 
@@ -102,6 +104,7 @@ async function close() {
   await tabs.saveToClose();
   await keepNow();
   await tabs.closeTabs();
+  closeTerminals();
   useApp.setState({ project: null });
   tree.closeTree();
   resetSearch();

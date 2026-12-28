@@ -52,18 +52,6 @@ export const toggleLeft: Action = {
   },
 };
 
-export const toggleDock: Action = {
-  id: "window.toggle_terminal",
-  title: "Show or hide the terminal",
-  key: "Mod+J",
-  available: inProject,
-  run() {
-    const { dockOpen } = useApp.getState().layout;
-    setLayout({ dockOpen: !dockOpen });
-    focusArea(dockOpen ? "editor" : "terminal");
-  },
-};
-
 export const nextArea: Action = {
   id: "window.next_area",
   title: "Go to the next part of the window",

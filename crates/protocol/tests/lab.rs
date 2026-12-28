@@ -4,15 +4,9 @@ use aakaar_protocol::{Request, Stream};
 
 const COMMANDS: &[&str] = &[
     r#"{"cmd":"preview_start","upstream":5173}"#,
-    r#"{"cmd":"terminal_resize","id":1,"cols":80,"rows":24}"#,
-    r#"{"cmd":"terminal_ack","id":1,"bytes":1}"#,
     r#"{"cmd":"lab_report","text":"x"}"#,
 ];
-const STREAMS: &[&str] = &[
-    r#"{"stream":"terminal","cols":80,"rows":24,"frame_ms":4}"#,
-    r#"{"stream":"lsp","root":"/"}"#,
-    r#"{"stream":"lab_events","per_second":1,"frame_ms":16}"#,
-];
+const STREAMS: &[&str] = &[r#"{"stream":"lsp","root":"/"}"#];
 
 #[cfg(not(feature = "lab"))]
 #[test]

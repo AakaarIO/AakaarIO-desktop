@@ -1,4 +1,4 @@
-import { ChevronsDownUp, FilePlus, Files, FolderPlus, GitBranch, Search, SquareTerminal, X } from "lucide-react";
+import { ChevronsDownUp, FilePlus, Files, FolderPlus, GitBranch, Search, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Action } from "../action";
 import { EditorArea } from "../editor/EditorArea";
@@ -8,8 +8,10 @@ import { collapseFolders, newFile, newFolder } from "../files/actions";
 import { searchInFiles } from "../search/actions";
 import { SearchPanel } from "../search/SearchPanel";
 import { setLayout, useApp } from "../store";
+import { toggleTerminals } from "../terminal/actions";
+import { Dock } from "../terminal/Dock";
 import { ActionButton } from "./ActionButton";
-import { openPalette, showFiles, showGit, toggleDock } from "./actions";
+import { openPalette, showFiles, showGit } from "./actions";
 import { Resizer } from "./Resizer";
 
 /** The window with a project open: a panel on the left, the editor, the terminal, a status bar. */
@@ -107,24 +109,6 @@ function PanelButton(props: { action: Action; shown: boolean; children: ReactNod
   );
 }
 
-function Dock() {
-  return (
-    <section
-      data-area="terminal"
-      aria-label="Terminal"
-      tabIndex={-1}
-      className="flex h-full flex-col outline-none focus-visible:shadow-none"
-    >
-      <header className="flex h-8 shrink-0 items-center justify-between border-b border-line px-3 text-[13px] text-muted">
-        Terminal
-        <ActionButton action={toggleDock}>
-          <X size={14} />
-        </ActionButton>
-      </header>
-    </section>
-  );
-}
-
 function StatusBar() {
   const project = useApp((state) => state.project);
   const cursor = useTabs((tabs) => tabs.cursor);
@@ -142,7 +126,7 @@ function StatusBar() {
             Ln {cursor.line}, Col {cursor.column}
           </span>
         )}
-        <ActionButton action={toggleDock}>
+        <ActionButton action={toggleTerminals}>
           <SquareTerminal size={13} /> Terminal
         </ActionButton>
         <ActionButton action={openPalette}>Commands</ActionButton>

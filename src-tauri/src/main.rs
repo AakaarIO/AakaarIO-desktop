@@ -9,7 +9,7 @@ use aakaar_protocol::{ErrorCode, ErrorInfo};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{Manager, RunEvent, State, WebviewWindow};
 
 /// The streams of the page that is loaded now.
 #[derive(Default)]
@@ -79,11 +79,34 @@ async fn pick_folder(window: WebviewWindow) -> Option<String> {
     Some(folder.path().to_string_lossy().into_owned())
 }
 
+/// Being told to stop, by the system or with Ctrl-C, is like closing the window: text is saved and
+/// the shells end. If the window does not answer, the app stops without it.
+#[cfg(unix)]
+async fn close_on_signals(app: tauri::AppHandle) -> std::io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut hangup = signal(SignalKind::hangup())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        _ = hangup.recv() => {}
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
+    }
+    for window in app.webview_windows().values() {
+        let _ = window.close();
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    app.state::<Core>().shutdown();
+    std::process::exit(1);
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
         .setup(|app| {
             app.manage(Core::open_default()?);
+            #[cfg(unix)]
+            tauri::async_runtime::spawn(close_on_signals(app.handle().clone()));
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -101,8 +124,16 @@ fn main() {
             unsubscribe,
             pick_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start the app window");
+        .build(tauri::generate_context!())
+        .expect("failed to start the app window")
+        .run(|app, event| {
+            if let RunEvent::Exit = event
+                && let Some(core) = app.try_state::<Core>()
+            {
+                app.state::<Streams>().page().streams.clear();
+                core.shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

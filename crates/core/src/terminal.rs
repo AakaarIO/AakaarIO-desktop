@@ -1,10 +1,14 @@
-//! Spike P0-6: the user's shell on a pseudo-terminal, streamed to the UI in frames.
+//! The person's shell on a pseudo-terminal, streamed to the UI in frames.
 //!
 //! Flow control: the UI acknowledges bytes once they are on screen. While too many are
 //! outstanding the core stops reading, the pipe fills and the program in the shell waits.
 //! Without this a large `cat` would pile up in memory.
+//!
+//! Known gap: a program that starts a session of its own (`setsid`) outlives its terminal, until
+//! the sandbox of Phase 3 puts everything in a control group.
 
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,6 +18,8 @@ use crate::sandbox::{Profile, Sandbox, SandboxedProcess, Stdio};
 
 /// Bytes read from the shell but not yet acknowledged by the UI.
 const WINDOW: usize = 1024 * 1024;
+/// The shortest time between two messages to the UI.
+const FRAME: Duration = Duration::from_millis(4);
 
 #[derive(Default)]
 struct State {
@@ -50,7 +56,8 @@ impl Shared {
 }
 
 pub struct Terminal {
-    process: Mutex<SandboxedProcess>,
+    /// None once it was ended.
+    process: Mutex<Option<SandboxedProcess>>,
     shared: Arc<Shared>,
 }
 
@@ -63,23 +70,24 @@ fn size(cols: u16, rows: u16) -> PtySize {
 }
 
 impl Terminal {
-    /// Returns the terminal and the way to write to it.
+    /// Starts the shell in `folder`. Returns the terminal and the way to write to it. `send` gets
+    /// the output, and nothing when the shell has ended.
     pub fn open(
+        folder: &Path,
         cols: u16,
         rows: u16,
-        frame: Duration,
         send: impl Fn(Vec<u8>) + Send + 'static,
     ) -> io::Result<(Self, Box<dyn Write + Send>)> {
-        let mut shell = CommandBuilder::new_default_prog();
+        let mut shell = shell();
+        shell.cwd(folder);
         shell.env("TERM", "xterm-256color");
         shell.env("COLORTERM", "truecolor");
-        Self::start(shell, size(cols, rows), frame, send)
+        Self::start(shell, size(cols, rows), send)
     }
 
     fn start(
         command: CommandBuilder,
         size: PtySize,
-        frame: Duration,
         send: impl Fn(Vec<u8>) + Send + 'static,
     ) -> io::Result<(Self, Box<dyn Write + Send>)> {
         let mut process = Sandbox::spawn(Profile::UserShell, command, Stdio::Pty(size))?;
@@ -93,13 +101,17 @@ impl Terminal {
             std::thread::spawn(move || read(reader, &shared));
         }
         let sender = shared.clone();
-        std::thread::spawn(move || send_frames(&sender, frame, send));
-        let process = Mutex::new(process);
+        std::thread::spawn(move || send_frames(&sender, send));
+        let process = Mutex::new(Some(process));
         Ok((Self { process, shared }, writer))
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
-        match &self.process().pty {
+        match self
+            .process()
+            .as_ref()
+            .and_then(|process| process.pty.as_ref())
+        {
             Some(pty) => pty
                 .resize(size(cols, rows))
                 .map_err(|error| io::Error::other(error.to_string())),
@@ -112,15 +124,38 @@ impl Terminal {
             .update(|state| state.in_flight = state.in_flight.saturating_sub(bytes));
     }
 
-    fn process(&self) -> MutexGuard<'_, SandboxedProcess> {
+    /// Ends the shell and everything in its session.
+    pub fn end(&self) {
+        self.shared.update(|state| state.closed = true);
+        let process = self.process().take();
+        drop(process);
+    }
+
+    fn process(&self) -> MutexGuard<'_, Option<SandboxedProcess>> {
         self.process.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        self.shared.update(|state| state.closed = true);
+        self.end();
     }
+}
+
+/// `$SHELL`, or `/bin/sh` if there is none that can be started.
+#[cfg(unix)]
+fn shell() -> CommandBuilder {
+    let shell = std::env::var_os("SHELL").filter(|shell| Path::new(shell).is_file());
+    let mut command = CommandBuilder::new(shell.unwrap_or_else(|| "/bin/sh".into()));
+    if cfg!(target_os = "macos") {
+        command.arg("-l"); // There, `PATH` is only set in a login shell.
+    }
+    command
+}
+
+#[cfg(not(unix))]
+fn shell() -> CommandBuilder {
+    CommandBuilder::new_default_prog()
 }
 
 fn read(mut reader: Box<dyn Read + Send>, shared: &Shared) {
@@ -139,17 +174,18 @@ fn read(mut reader: Box<dyn Read + Send>, shared: &Shared) {
     }
 }
 
-/// Sends the first output after a pause at once, so typing feels immediate, and then at most
-/// one frame per `frame`.
-fn send_frames(shared: &Shared, frame: Duration, send: impl Fn(Vec<u8>)) {
+/// Sends the first output after a pause at once, so typing feels immediate, and then one message
+/// per frame.
+fn send_frames(shared: &Shared, send: impl Fn(Vec<u8>)) {
     let mut last: Option<Instant> = None;
     loop {
         let state = shared.wait_while(|state| !state.closed && state.buffer.is_empty());
         if state.buffer.is_empty() {
-            return;
+            drop(state);
+            return send(Vec::new());
         }
         drop(state);
-        if let Some(wait) = last.and_then(|last| frame.checked_sub(last.elapsed())) {
+        if let Some(wait) = last.and_then(|last| FRAME.checked_sub(last.elapsed())) {
             std::thread::sleep(wait);
         }
         let bytes = shared.update(|state| {
@@ -171,9 +207,8 @@ mod tests {
         let mut command = CommandBuilder::new("sh");
         command.args(["-c", script]);
         let (tx, rx) = channel();
-        let frame = Duration::from_millis(16);
         let send = move |bytes| drop(tx.send(bytes));
-        let (terminal, writer) = Terminal::start(command, size(80, 24), frame, send).unwrap();
+        let (terminal, writer) = Terminal::start(command, size(80, 24), send).unwrap();
         (terminal, writer, rx)
     }
 
@@ -220,7 +255,7 @@ mod tests {
         let script = "set -m; sleep 987 & (trap '' HUP; sleep 988) & echo ready; sleep 989";
         let (terminal, _input, rx) = open(script);
         read_until(&rx, "ready");
-        let session = terminal.process().id().unwrap();
+        let session = terminal.process().as_ref().unwrap().id().unwrap();
         assert!(family_of(session).len() >= 4);
         drop(terminal);
         let deadline = Instant::now() + Duration::from_secs(3);

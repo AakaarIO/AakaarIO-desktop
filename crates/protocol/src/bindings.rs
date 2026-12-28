@@ -48,7 +48,6 @@ pub fn files() -> Vec<(PathBuf, String)> {
                 crate::lab::LabCommands::decl(&cfg),
                 crate::lab::LabStream::decl(&cfg),
                 crate::lab::LabStreams::decl(&cfg),
-                crate::lab::LabEvent::decl(&cfg),
                 crate::lab::PreviewStarted::decl(&cfg),
             ],
         ),

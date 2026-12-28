@@ -4,26 +4,19 @@ mod db;
 mod files;
 mod finder;
 mod ignored;
-#[cfg_attr(
-    not(feature = "lab"),
-    expect(
-        dead_code,
-        reason = "only the lab has streams that take input, until P1-7"
-    )
-)]
 mod input;
 #[cfg(feature = "lab")]
 mod lab;
-#[cfg(feature = "lab")]
 mod sandbox;
 mod search;
+mod terminal;
 mod watch;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry::Vacant;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use aakaar_protocol::{
@@ -34,6 +27,8 @@ use files::Project;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::{JoinHandle, spawn_blocking};
+
+use terminal::Terminal;
 
 /// The app's one name on this computer: the window's identifier and the data folder.
 /// `src-tauri/tauri.conf.json` has to repeat it for the installers; a test compares them.
@@ -106,10 +101,15 @@ pub struct Core {
     projects: Mutex<HashMap<u32, Arc<Project>>>,
     next_stream: AtomicU32,
     inputs: input::Inputs,
+    /// By stream id. The subscription owns the terminal; this finds it.
+    terminals: Mutex<HashMap<u32, OfProject<Weak<Terminal>>>>,
     db: Mutex<rusqlite::Connection>,
     #[cfg(feature = "lab")]
     lab: lab::Lab,
 }
+
+/// Something with the project it belongs to.
+type OfProject<T> = (u32, T);
 
 /// What a stream sends. Bytes stay bytes: as JSON they would be several times larger.
 pub enum Event {
@@ -139,6 +139,7 @@ impl Core {
             projects: Mutex::default(),
             next_stream: AtomicU32::new(1),
             inputs: input::Inputs::default(),
+            terminals: Mutex::default(),
             #[cfg(feature = "lab")]
             lab: lab::Lab::default(),
         })
@@ -159,6 +160,7 @@ impl Core {
             Request::CloseProject { project } => {
                 let closed = lock(&self.projects).remove(&project);
                 drop(closed);
+                self.end_terminals(|of| of == project);
                 Value::Null
             }
             Request::RecentProjects => json!(self.recent_projects()?),
@@ -219,6 +221,19 @@ impl Core {
                 let found = spawn_blocking(move || json!(finder::find(&files, &query)));
                 found.await.map_err(std::io::Error::other)?
             }
+            Request::NamedFiles { project, paths } => {
+                let named = move |files: &Project| {
+                    let paths = paths.iter().map(|path| files.named(path));
+                    Ok(paths.collect::<Vec<_>>())
+                };
+                json!(self.files(project, named).await?)
+            }
+            Request::ResizeTerminal { id, cols, rows } => {
+                json!(self.terminal(id)?.resize(cols, rows)?)
+            }
+            Request::AckTerminal { id, bytes } => {
+                json!(self.terminal(id)?.acknowledge(bytes as usize))
+            }
             Request::Write { id, data } => json!(self.inputs.write(id, data).await?),
             #[cfg(feature = "lab")]
             Request::Lab(request) => self.lab.handle(request, &self.data_dir).await?,
@@ -271,6 +286,20 @@ impl Core {
                     }
                 }))
             }
+            Stream::Terminal {
+                project,
+                cols,
+                rows,
+            } => {
+                let send = move |bytes| send(Event::Bytes(bytes));
+                let folder = &self.project(project)?.root;
+                let (terminal, writer) = Terminal::open(folder, cols, rows, send)?;
+                let terminal = Arc::new(terminal);
+                let mut terminals = lock(&self.terminals);
+                terminals.retain(|_, (_, terminal)| terminal.strong_count() > 0);
+                terminals.insert(id, (project, Arc::downgrade(&terminal)));
+                Box::new((self.inputs.open(id, writer, String::into_bytes), terminal))
+            }
             Stream::Search { project, query } => {
                 let project = self.project(project)?;
                 let files = project.watcher.files().await;
@@ -281,6 +310,30 @@ impl Core {
             Stream::Lab(stream) => self.lab.subscribe(id, stream, &self.inputs, send)?,
         };
         Ok(Subscription { id, _feed: feed })
+    }
+
+    /// Ends every process the core has started and waits until it is gone, for a second at most.
+    /// To call before the app quits.
+    pub fn shutdown(&self) {
+        self.end_terminals(|_| true);
+        sandbox::wait_until_ended(Duration::from_secs(1));
+    }
+
+    fn end_terminals(&self, which: impl Fn(u32) -> bool) {
+        let ended: Vec<_> = {
+            let mut terminals = lock(&self.terminals);
+            let ended = terminals.extract_if(|_, (project, _)| which(*project));
+            ended.filter_map(|(_, (_, one))| one.upgrade()).collect()
+        };
+        for terminal in ended {
+            terminal.end();
+        }
+    }
+
+    fn terminal(&self, id: u32) -> Result<Arc<Terminal>, Error> {
+        let terminals = lock(&self.terminals);
+        let terminal = terminals.get(&id).and_then(|(_, one)| one.upgrade());
+        terminal.ok_or(Error::StreamGone(id))
     }
 
     async fn open_project(&self, path: &str) -> Result<aakaar_protocol::Project, Error> {

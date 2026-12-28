@@ -155,6 +155,19 @@ impl Project {
         Ok(bytes)
     }
 
+    /// The file that a path in the output of a program names.
+    pub fn named(&self, path: &str) -> Option<String> {
+        let path = Path::new(path);
+        let path = path.strip_prefix(&self.root).unwrap_or(path);
+        let path: PathBuf = path
+            .strip_prefix(".")
+            .unwrap_or(path)
+            .components()
+            .collect();
+        let path = path.to_str()?;
+        self.existing(path).ok()?.is_file().then(|| path.into())
+    }
+
     /// Something that exists in the project, with every link on the way followed.
     pub fn existing(&self, path: &str) -> Result<PathBuf, Error> {
         let full = self.root.join(relative(path)?);
@@ -333,6 +346,28 @@ mod tests {
         }
         assert_eq!(code(project.delete("")), ErrorCode::OutsideProject);
         assert_eq!(code(project.rename("", "x")), ErrorCode::OutsideProject);
+    }
+
+    #[test]
+    fn knows_the_files_that_output_names() {
+        let (dir, project) = project();
+        fs::create_dir(project.root.join("src")).unwrap();
+        fs::write(project.root.join("src/a.ts"), "").unwrap();
+        fs::write(dir.path().join("out.ts"), "").unwrap();
+        let full = project.root.join("src/a.ts").display().to_string();
+        for path in [
+            "src/a.ts",
+            "./src/a.ts",
+            "src//a.ts",
+            &full,
+            &format!("//{full}"),
+        ] {
+            assert_eq!(project.named(path).as_deref(), Some("src/a.ts"), "{path}");
+        }
+        let outside = dir.path().join("out.ts").display().to_string();
+        for path in ["src", "", ".", "/", "src/b.ts", "../out.ts", &outside] {
+            assert_eq!(project.named(path), None, "{path}");
+        }
     }
 
     #[cfg(unix)]

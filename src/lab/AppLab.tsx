@@ -7,8 +7,10 @@ import { expand } from "../files/tree";
 import { openProject } from "../project";
 import { setQuery, useSearch } from "../search/search";
 import { setLayout, useApp } from "../store";
+import { newTerminal, useTerminals } from "../terminal/terminals";
 import { openFolder } from "../window/actions";
 import { lab } from "./client";
+import { percentile, watchFrames } from "./measure";
 import { sampleCode, typeInMiddle } from "./typing";
 
 const query = new URLSearchParams(location.search);
@@ -16,8 +18,9 @@ let started = false;
 
 /**
  * The real app, driven by a script: `?lab=app&project=<folder>` and then `&tree=<folder in it>` to
- * time scrolling, `&type=1` to time typing in a file of 50,000 lines (with `&search=1` too, while searches run), `&dialog=1` to open the
- * folder dialog. The results are in `lab-report.json` in the data folder.
+ * time scrolling, `&type=1` to time typing in a file of 50,000 lines (with `&search=1` too, while
+ * searches run), `&terminal=<large text file>` to time the terminal, `&dialog=1` to open the folder
+ * dialog. `&nogpu=1` is a computer without WebGL. The results are in `lab-report.json` in the data folder.
  */
 export function AppLab() {
   useEffect(() => {
@@ -34,6 +37,7 @@ const frame = () => new Promise<number>(requestAnimationFrame);
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 async function drive() {
+  if (query.has("nogpu")) HTMLCanvasElement.prototype.getContext = () => null;
   await wait(1000);
   await openProject(query.get("project")!);
   if (query.has("type")) {
@@ -43,6 +47,7 @@ async function drive() {
     await report({ typing: files, searching: await whileSearching(() => typeInMiddle(theView)) });
   }
   if (query.has("tree")) await report(await scrolling(query.get("tree")!));
+  if (query.has("terminal")) await report(await inTerminal(query.get("terminal")!));
   if (query.has("dialog")) await run(openFolder);
 }
 
@@ -78,6 +83,67 @@ async function whileSearching<T>(work: () => Promise<T>) {
   const result = await work();
   clearInterval(timer);
   return { searches, lines: useSearch.getState().files.length, ...result };
+}
+
+/** The delay of a key press, the time and smoothness of `cat`, and how fast Ctrl-C stops it. */
+async function inTerminal(file: string) {
+  const blocked = new Set<string>();
+  document.addEventListener("securitypolicyviolation", (event) => {
+    blocked.add(`${event.effectiveDirective} ${event.blockedURI}`);
+  });
+  newTerminal();
+  const { termOf } = await import("../terminal/sessions");
+  await wait(2000); // The shell's own start-up.
+  const term = termOf(useTerminals.getState().active!)!;
+  /** Resolves when output is on the screen that has this in it. */
+  const drawn = (text = "") =>
+    new Promise<void>((done) => {
+      const listener = term.onWriteParsed(() => {
+        const { active } = term.buffer;
+        const end = active.baseY + active.cursorY;
+        const lines = [end - 2, end - 1, end].map((y) => active.getLine(y)?.translateToString(true));
+        if (!lines.join("\n").includes(text)) return;
+        listener.dispose();
+        done();
+      });
+    });
+  // The command line itself does not contain the marker.
+  const say = (name: string) => `printf '__%s__\\n' ${name}\r`;
+
+  const echo: number[] = [];
+  for (let i = 0; i < 15; i++) {
+    await wait(60);
+    const before = performance.now();
+    const seen = drawn();
+    term.input("x");
+    await seen;
+    echo.push(performance.now() - before);
+  }
+  term.input("\x15"); // Clears the line.
+  await wait(200);
+
+  const cats: object[] = [];
+  for (let i = 0; i < 3; i++) {
+    const frames = watchFrames();
+    const before = performance.now();
+    const done = drawn(`__CAT${i}__`);
+    term.input(`cat ${file}; ${say(`CAT${i}`)}`);
+    await done;
+    cats.push({ s: (performance.now() - before) / 1000, ...frames() });
+    await wait(500);
+  }
+
+  term.input(`cat ${file}\r`);
+  await wait(300);
+  const before = performance.now();
+  const stopped = drawn("__STOP__");
+  term.input("\x03");
+  term.input(say("STOP"));
+  await stopped;
+  const interrupt_ms = performance.now() - before;
+  const { cols, rows } = term;
+  const echo_ms = { median: percentile(echo, 0.5), worst: percentile(echo, 1) };
+  return { size: { cols, rows }, echo_ms, cats, interrupt_ms, blocked: [...blocked] };
 }
 
 async function scrolling(folder: string) {

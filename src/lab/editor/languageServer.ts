@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { LSPClient, languageServerExtensions, type Transport } from "@codemirror/lsp-client";
 import { look } from "../../editor/theme";
 import { lab } from "../client";
-import { sleep } from "../terminal/measure";
+import { sleep } from "../measure";
 
 const code = `/** Adds two numbers. */
 function add(a: number, b: number) {

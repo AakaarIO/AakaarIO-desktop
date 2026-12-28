@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { percentile, sleep, watchFrames } from "./terminal/measure";
+import { percentile, sleep, watchFrames } from "./measure";
 
 /** Dense TypeScript, the same as in the Phase 0 measurements. */
 export function sampleCode(count: number) {

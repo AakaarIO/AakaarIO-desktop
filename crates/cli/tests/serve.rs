@@ -14,7 +14,7 @@ struct Server {
     process: Child,
     port: String,
     token: String,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Drop for Server {
@@ -45,7 +45,7 @@ fn serve() -> Server {
         process,
         port: port.into(),
         token: token.into(),
-        _dir: dir,
+        dir,
     }
 }
 
@@ -172,12 +172,19 @@ async fn a_stream_that_cannot_start_is_refused_with_the_reason() {
     assert_eq!(reply["error"]["message"], "AAKAAR_LAB_LSP is not set");
 }
 
-#[cfg(all(feature = "lab", unix))]
+#[cfg(unix)]
 #[tokio::test]
 async fn two_thousand_writes_arrive_in_order() {
     let server = serve();
     let mut socket = connect(&server, PROTOCOL_VERSION).await;
-    let stream = json!({ "stream": "terminal", "cols": 80, "rows": 24, "frame_ms": 4 });
+    let open = json!({ "cmd": "open_project", "path": server.dir.path() });
+    send(
+        &mut socket,
+        json!({ "type": "call", "id": 0, "request": open }),
+    )
+    .await;
+    let project = next_json(&mut socket).await["result"]["id"].clone();
+    let stream = json!({ "stream": "terminal", "project": project, "cols": 80, "rows": 24 });
     send(
         &mut socket,
         json!({ "type": "subscribe", "id": 1, "stream": stream }),
@@ -212,7 +219,7 @@ async fn two_thousand_writes_arrive_in_order() {
     assert_eq!(arrived, expected);
 }
 
-#[cfg(all(feature = "lab", unix))]
+#[cfg(unix)]
 async fn read_until(socket: &mut Socket, seen: &mut String, text: &str) {
     while !seen.contains(text) {
         if let Message::Binary(bytes) = next(socket).await {

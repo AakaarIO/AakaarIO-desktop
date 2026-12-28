@@ -88,6 +88,23 @@ pub enum Request {
         project: u32,
         query: String,
     },
+    /// For each path in the output of a program, the file of the project that it names, if any.
+    /// It may be a full path or start at the project's root.
+    NamedFiles {
+        project: u32,
+        paths: Vec<String>,
+    },
+    /// Call it when the terminal on the screen has another size.
+    ResizeTerminal {
+        id: u32,
+        cols: u16,
+        rows: u16,
+    },
+    /// So many bytes of output are on the screen. The core reads at most 1 MB ahead of this.
+    AckTerminal {
+        id: u32,
+        bytes: u32,
+    },
     /// Input for the process behind a stream. Answered once the process has taken it.
     /// A client sends the next one after that, so everything arrives in order.
     Write {
@@ -121,6 +138,9 @@ pub struct Commands {
     pub rename_entry: (),
     pub delete_entry: (),
     pub find_files: Vec<String>,
+    pub named_files: Vec<Option<String>>,
+    pub resize_terminal: (),
+    pub ack_terminal: (),
     pub write: (),
 }
 
@@ -133,6 +153,14 @@ pub enum Stream {
     /// folders that Git ignores are left out.
     Files {
         project: u32,
+    },
+    /// The person's shell in the project's folder, by the id of the stream. Its output is bytes;
+    /// an event without any says that the shell has ended. Closing the stream or the project ends
+    /// the shell and everything it started.
+    Terminal {
+        project: u32,
+        cols: u16,
+        rows: u16,
     },
     /// Lines that match, in the order of their files. Closing the stream ends the search.
     Search {
@@ -150,6 +178,8 @@ pub enum Stream {
 pub struct Streams {
     pub tick: Tick,
     pub files: FilesChanged,
+    #[ts(type = "ArrayBuffer")]
+    pub terminal: Vec<u8>,
     pub search: SearchResults,
 }
 

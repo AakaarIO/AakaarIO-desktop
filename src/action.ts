@@ -11,6 +11,8 @@ export interface Action {
   key?: string;
   /** The part of the window the key works in, if not everywhere. Not while typing in a field. */
   area?: string;
+  /** Whether its key also works in a terminal, where Ctrl and a letter belong to the shell. */
+  overShell?: boolean;
   /** Whether it can be done now. Always, if not given. */
   available?: () => boolean;
   run: () => unknown;

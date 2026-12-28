@@ -13,6 +13,9 @@ export function keyOf(event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "m
   return [...parts, key].join("+");
 }
 
+/** Ctrl and a letter, which means something to every shell. On a Mac, Cmd means nothing to it. */
+export const isShellKey = (key: string) => !mac && /^Mod\+[A-Z]$/.test(key);
+
 const NAMES: Record<string, string> = mac
   ? { Mod: "⌘", Shift: "⇧", Alt: "⌥", Ctrl: "⌃", Delete: "⌦" }
   : { Mod: "Ctrl", Delete: "Del" };

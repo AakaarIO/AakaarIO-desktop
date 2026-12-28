@@ -1,5 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -35,6 +43,12 @@ export class Core {
 
   stop() {
     this.serve?.kill();
+  }
+
+  /** Whether the process runs whose number is in a file of the project. */
+  isRunning(file: string) {
+    const path = join(this.root, file);
+    return existsSync(path) && existsSync(`/proc/${readFileSync(path, "utf8").trim() || "none"}`);
   }
 
   /** Writes files into the project, as another program would. */
