@@ -252,16 +252,20 @@ mod tests {
     #[test]
     fn dropping_it_ends_background_and_stubborn_children() {
         // One job in its own process group, and one that ignores the hang-up signal.
-        let script = "set -m; sleep 987 & (trap '' HUP; sleep 988) & echo ready; sleep 989";
+        let script = "set -m; sleep 987 & (trap '' HUP; echo ready; sleep 988) & sleep 989";
         let (terminal, _input, rx) = open(script);
         read_until(&rx, "ready");
         let session = terminal.process().as_ref().unwrap().id().unwrap();
-        assert!(family_of(session).len() >= 4);
+        let wait_for = |what: &str, done: &dyn Fn(usize) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !done(family_of(session).len()) {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // The shell and its three children, which it starts in its own time.
+        wait_for("not all children started", &|count| count >= 4);
         drop(terminal);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !family_of(session).is_empty() {
-            assert!(Instant::now() < deadline, "children survived");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        wait_for("children survived", &|count| count == 0);
     }
 }
