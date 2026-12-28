@@ -22,7 +22,7 @@ computer has no graphics card.
 | First paint, cold | 545–660 ms | 553–643 ms | 1,000 ms | ok |
 | First paint, warm | 309–365 ms | 361–393 ms | 400 ms | ok, barely |
 | Memory, empty window after 10 s | 285–319 MB | 317–330 MB | 350 MB | ok |
-| Memory, 50,000 files, editor and terminal | 379 MB, terminal only | 426–428 MB | 450 MB | ok, barely |
+| Memory, 50,000 files, editor and terminal | 379 MB, terminal only | 426–440 MB | 450 MB | ok, barely |
 | Memory, two files of 50,000 lines open | – | 598–644 MB | – | |
 | Typing in 50,000 lines, median key | 21–23 ms | 10–12 ms | 25 ms, later 16 | ok |
 | Typing in 50,000 lines, worst key | 59 ms | 40–46 ms | 60 ms | ok |
@@ -37,13 +37,13 @@ computer has no graphics card.
 | Terminal, printing 50 MB | – | 0.9–1.1 s, about 60 fps | – | |
 
 Four complete runs, one of them from a clean checkout, in the balanced power mode. Start times are
-medians of five starts. The memory with the project is from the last run, three starts, because the
-app was changed before it.
+medians of five starts. The memory with the project is from five starts after
+the app was changed, three of them in the last run.
 
 - **The warm start is close to its budget.** Four of the 20 single starts took more than 400 ms, 427
   at most.
 - **The project's memory is near its limit, and was over it.** If a file had changed since the last
-  start, the core looked at Git twice, on two threads, and each kept about 30 MB: 422–467 MB in six
+  start, the core looked at Git twice, on two threads, and each kept about 30 MB: 422–467 MB in five
   such starts. All looks are on one thread now. The script changes a file before each start, so that
   it measures this case.
 - **The worst key is the first one** after a large file is opened, with up to 46 ms. All the others
@@ -79,7 +79,7 @@ starts made minutes before and after, so they are not affected.
 | **Total** | **236** | **274** | **308** | **361** |
 | Lowest and highest total | 235–238 | 266–276 | 304–311 | 359–362 |
 | Starts | 3 | 12 | 2 | 4 |
-| Total with fewer other programs open | – | **311–330** | – | **386–433** |
+| Total with fewer other programs open | – | **311–330** | – | **386–434** |
 
 "A blank page" is the same window showing a plain text file, with no script of ours. "Small project"
 and "50,000 files" have one small file open in the editor and one terminal. The large one is
@@ -140,9 +140,9 @@ starts differ by up to 10 MB among themselves, so a smaller difference means not
   room for other graphics drivers and WebKit versions, which we do not control. On a virtual display,
   where nothing shares the driver, the start screen took 342 MB once and 375 MB once, and 379 MB
   with software rendering in Phase 0, so CI's number does not say much about this budget.
-- **Project with editor and terminal: keep 450 MB.** Measured 426–428 MB with 50,000 files after
+- **Project with editor and terminal: keep 450 MB.** Measured 426–440 MB with 50,000 files after
   the change to Git described above, 422–467 MB before it. This does not cover a very large file:
   with files of 50,000 lines open the app takes 500–650 MB. I suggest saying in section 15 that the
   budget means files of ordinary size.
-- **With an agent session: 700 MB still fits.** 428 MB and one engine process of 194–228 MB make
-  about 620–655 MB.
+- **With an agent session: 700 MB still fits.** 440 MB and one engine process of 194–228 MB make
+  about 635–670 MB.
