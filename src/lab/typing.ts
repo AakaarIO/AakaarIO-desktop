@@ -49,14 +49,24 @@ export async function typeInMiddle(view: EditorView) {
   view.dispatch({ selection: { anchor: middle }, scrollIntoView: true });
   view.focus();
   await sleep(500);
+  // A click or a key from a person would move the cursor, and spoil more than the numbers.
+  let touched = 0;
+  const touch = (event: Event) => void (event.isTrusted && touched++);
+  for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, touch, true);
+  const text = "const extra = items.map((item) => item.price * 2); // more words here";
   const keys: { script: number; all: number }[] = [];
   const frames = watchFrames();
-  for (const key of "const extra = items.map((item) => item.price * 2); // more words here") {
+  for (const key of text) {
     keys.push(await workInFrame(() => document.execCommand("insertText", false, key)));
     await sleep(40);
   }
   const smooth = frames();
+  for (const kind of ["pointerdown", "keydown"]) window.removeEventListener(kind, touch, true);
   const typed = view.state.doc.length - length;
+  if (view.state.sliceDoc(middle, middle + text.length) !== text || typed !== text.length) {
+    const { anchor, head } = view.state.selection.main;
+    throw new Error(`${touched} touches; ${typed} more characters, cursor ${anchor}-${head}, not ${middle}`);
+  }
   const spans = view.contentDOM.querySelectorAll(".cm-line span").length;
   // Taken out again, so that the next run types in the same place.
   view.dispatch({ changes: { from: middle, to: middle + typed } });

@@ -3,6 +3,7 @@
 //!     python3 scripts/fixture.py target/fixture
 //!     cargo run --release -p aakaar-core --example bench -- target/fixture
 
+use std::path::Path;
 use std::time::Instant;
 
 use aakaar_core::{Core, Event};
@@ -68,6 +69,78 @@ async fn search(core: &Core, project: &Value, text: &str) -> Value {
     json!({ "first_ms": firsts[2], "all_ms": ends[2], "lines": lines, "once": once })
 }
 
+/// Git on the whole project, in milliseconds. The first time, it makes the folder a repository
+/// with every file in one commit.
+async fn git(core: &Core, project: &Value, folder: &Path) -> Value {
+    let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+    let follow = async || {
+        let tx = tx.clone();
+        let send = move |event| {
+            if let Event::Json(state) = event {
+                let _ = tx.send((Instant::now(), state));
+            }
+        };
+        let stream = json!({ "stream": "git", "project": project });
+        core.open(stream, send).await.expect("the stream starts")
+    };
+    let run = async |command: Value| {
+        let start = Instant::now();
+        core.call(command).await.expect("the command works");
+        ms(start, Instant::now())
+    };
+    let mut made = Value::Null;
+    if !folder.join(".git").exists() {
+        run(json!({ "cmd": "git_start", "project": project })).await;
+        let start = Instant::now();
+        let stream = follow().await;
+        let (at, new) = states.recv().await.expect("a state");
+        drop(stream);
+        let stage_ms = run(json!({ "cmd": "git_stage", "project": project, "paths": null })).await;
+        let author = json!({ "name": "Bench", "email": "bench@example.com" });
+        run(json!({ "cmd": "save_git_author", "author": author })).await;
+        let commit = json!({ "cmd": "git_commit", "project": project, "message": "All" });
+        made = json!({
+            "all_new_ms": ms(start, at), "files": new["changed"]["count"],
+            "stage_ms": stage_ms, "commit_ms": run(commit).await,
+        });
+        while states.try_recv().is_ok() {}
+    }
+
+    let before = memory();
+    let mut first = Vec::new();
+    for _ in 0..5 {
+        let start = Instant::now();
+        let _stream = follow().await;
+        first.push(ms(start, states.recv().await.expect("a state").0));
+    }
+    // From writing a file until the change is reported. The watcher collects for 100 ms.
+    let _stream = follow().await;
+    let _ = states.recv().await;
+    let (file, mut after) = (folder.join("package.json"), Vec::new());
+    let text = std::fs::read_to_string(&file).expect("the fixture has it");
+    for turn in 0..10 {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        let start = Instant::now();
+        let new = if turn % 2 == 0 { "{}" } else { &text };
+        std::fs::write(&file, new).expect("the file can be written");
+        after.push(ms(start, states.recv().await.expect("a state").0));
+    }
+    json!({
+        "first_ms": range(first), "after_change_ms": range(after), "made": made,
+        // What stays with the process after looking 16 times.
+        "memory_extra_mb": memory() - before,
+    })
+}
+
+fn ms(from: Instant, to: Instant) -> f64 {
+    (to - from).as_secs_f64() * 1000.0
+}
+
+fn range(mut times: Vec<f64>) -> Value {
+    times.sort_by(f64::total_cmp);
+    json!({ "median": times[times.len() / 2], "worst": times[times.len() - 1] })
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let folder = std::env::args().nth(1).expect("the folder of a project");
@@ -76,7 +149,7 @@ async fn main() {
     let before = memory();
 
     let start = Instant::now();
-    let open = json!({ "cmd": "open_project", "path": folder });
+    let open = json!({ "cmd": "open_project", "path": &folder });
     let project = core.call(open).await.expect("the project opens")["id"].clone();
     let open_ms = start.elapsed().as_secs_f64() * 1000.0;
     let files = json!({ "stream": "files", "project": project });
@@ -102,6 +175,8 @@ async fn main() {
     let common = search(&core, &project, "return").await;
     let none = search(&core, &project, "notInAnyFile").await;
 
+    let git = git(&core, &project, Path::new(&folder)).await;
+
     let result = json!({
         "open_ms": open_ms,
         // By then all files are listed too.
@@ -111,6 +186,7 @@ async fn main() {
         "list_5000_ms": list_5000_ms,
         "find_ms": find_ms,
         "find_one_letter_ms": find_one_letter_ms,
+        "git": git,
         "search": { "rare": rare, "common": common, "none": none },
     });
     println!("{result:#}");

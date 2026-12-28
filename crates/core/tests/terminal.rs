@@ -2,46 +2,22 @@
 //! home folder of its own: never the person's shell, whose start-up reads and writes their files.
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+mod common;
+
+use std::path::PathBuf;
 use std::time::Duration;
 
 use aakaar_core::{Core, Event, Subscription};
+use common::open;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 
-const HOME: &str = "AAKAAR_TEST_HOME";
-
-/// Runs the test that calls it once more, alone. Returns the home folder there, and None here.
 fn alone(test: &str) -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os(HOME) {
-        return Some(home.into());
-    }
-    let home = tempfile::tempdir().unwrap();
-    let again = Command::new(std::env::current_exe().unwrap())
-        .args([test, "--exact"])
-        .env(HOME, home.path())
-        .env("HOME", home.path())
-        .env("SHELL", "/bin/sh")
-        .env_remove("ENV")
-        .env_remove("HISTFILE")
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&again.stdout);
-    let passed = again.status.success() && text.contains("1 passed");
-    assert!(passed, "{text}{}", String::from_utf8_lossy(&again.stderr));
-    None
-}
-
-/// A core with the project "shop" open.
-async fn open(home: &Path) -> (Core, Value) {
-    let root = home.join("shop");
-    std::fs::create_dir_all(&root).unwrap();
-    let core = Core::at(&home.join("data")).unwrap();
-    let project = json!({ "cmd": "open_project", "path": root.display().to_string() });
-    let project = core.call(project).await.unwrap()["id"].clone();
-    (core, project)
+    common::alone(test, |process, _| {
+        process.env("SHELL", "/bin/sh");
+        process.env_remove("ENV").env_remove("HISTFILE");
+    })
 }
 
 struct Terminal<'a> {

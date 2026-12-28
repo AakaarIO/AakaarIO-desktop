@@ -42,17 +42,7 @@ impl Watcher {
     pub fn start(root: PathBuf, ignored: Arc<Ignored>) -> io::Result<Self> {
         let (inbox, messages) = channel();
         let events = inbox.clone();
-        let wanted = EventKindMask::CREATE
-            | EventKindMask::REMOVE
-            | EventKindMask::MODIFY_DATA
-            | EventKindMask::MODIFY_NAME;
-        let watcher = RecommendedWatcher::new(
-            move |event| drop(events.send(Message::Event(event))),
-            Config::default()
-                .with_event_kinds(wanted)
-                .with_follow_symlinks(false),
-        )
-        .map_err(io::Error::other)?;
+        let watcher = system_watcher(move |event| drop(events.send(Message::Event(event))))?;
         let (changes, _) = broadcast::channel(64);
         let (is_live, live) = watch::channel(false);
         let files = Arc::new(FileList::default());
@@ -264,6 +254,20 @@ impl Work {
             problem,
         }));
     }
+}
+
+/// Calls `on_event` for changes in the folders that it is then told to watch.
+pub fn system_watcher(
+    on_event: impl FnMut(notify::Result<notify::Event>) + Send + 'static,
+) -> io::Result<RecommendedWatcher> {
+    let wanted = EventKindMask::CREATE
+        | EventKindMask::REMOVE
+        | EventKindMask::MODIFY_DATA
+        | EventKindMask::MODIFY_NAME;
+    let config = Config::default()
+        .with_event_kinds(wanted)
+        .with_follow_symlinks(false);
+    RecommendedWatcher::new(on_event, config).map_err(io::Error::other)
 }
 
 type Visit<'a> = &'a mut dyn FnMut(&Path, FileType);

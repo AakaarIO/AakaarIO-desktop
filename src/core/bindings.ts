@@ -1,12 +1,12 @@
 // Generated from crates/protocol by `npm run bindings`. Do not edit.
 
-export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "load_setting", key: string, } | { "cmd": "save_setting", key: string, value: unknown, } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "find_files", project: number, query: string, } | { "cmd": "named_files", project: number, paths: Array<string>, } | { "cmd": "resize_terminal", id: number, cols: number, rows: number, } | { "cmd": "ack_terminal", id: number, bytes: number, } | { "cmd": "write", id: number, data: Array<string>, };
+export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "load_setting", key: string, } | { "cmd": "save_setting", key: string, value: unknown, } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "find_files", project: number, query: string, } | { "cmd": "named_files", project: number, paths: Array<string>, } | { "cmd": "git_start", project: number, } | { "cmd": "git_stage", project: number, paths: Array<string> | null, } | { "cmd": "git_unstage", project: number, paths: Array<string> | null, } | { "cmd": "git_discard", project: number, path: string, } | { "cmd": "git_commit", project: number, message: string, } | { "cmd": "save_git_author", author: GitAuthor, } | { "cmd": "git_last", project: number, path: string, } | { "cmd": "resize_terminal", id: number, cols: number, rows: number, } | { "cmd": "ack_terminal", id: number, bytes: number, } | { "cmd": "write", id: number, data: Array<string>, };
 
-export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, load_setting: unknown, save_setting: null, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, find_files: Array<string>, named_files: Array<string | null>, resize_terminal: null, ack_terminal: null, write: null, };
+export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, load_setting: unknown, save_setting: null, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, find_files: Array<string>, named_files: Array<string | null>, git_start: null, git_stage: null, git_unstage: null, git_discard: null, git_commit: null, save_git_author: null, git_last: string, resize_terminal: null, ack_terminal: null, write: null, };
 
-export type Stream = { "stream": "tick" } | { "stream": "files", project: number, } | { "stream": "terminal", project: number, cols: number, rows: number, } | { "stream": "search", project: number, query: SearchQuery, };
+export type Stream = { "stream": "tick" } | { "stream": "files", project: number, } | { "stream": "git", project: number, } | { "stream": "terminal", project: number, cols: number, rows: number, } | { "stream": "search", project: number, query: SearchQuery, };
 
-export type Streams = { tick: Tick, files: FilesChanged, terminal: ArrayBuffer, search: SearchResults, };
+export type Streams = { tick: Tick, files: FilesChanged, git: GitState, terminal: ArrayBuffer, search: SearchResults, };
 
 export const PROTOCOL_VERSION = 1;
 
@@ -18,7 +18,7 @@ export type ErrorInfo = { code: ErrorCode,
  */
 message: string, };
 
-export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "bad_pattern" | "internal";
+export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "bad_pattern" | "no_author" | "git" | "internal";
 
 export type Project = { id: number, name: string, 
 /**
@@ -89,5 +89,27 @@ text: string,
  * Start and end of each match in `text`.
  */
 marks: Array<[number, number]>, };
+
+export type GitState = { "state": "none" } | { "state": "within", folder: string, } | { "state": "failed", message: string, } | { "state": "ready", 
+/**
+ * None if a commit is checked out instead of a branch.
+ */
+branch: string | null, 
+/**
+ * The last commit. None before the first one.
+ */
+head: string | null, staged: GitChanges, 
+/**
+ * What is on disk and not staged. A file can be in both.
+ */
+changed: GitChanges, };
+
+export type GitChanges = { files: Array<GitChange>, count: number, };
+
+export type GitChange = { path: string, kind: GitChangeKind, };
+
+export type GitChangeKind = "added" | "changed" | "deleted" | "conflict";
+
+export type GitAuthor = { name: string, email: string, };
 
 export type Tick = { count: number, };

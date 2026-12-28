@@ -3,6 +3,7 @@
 mod db;
 mod files;
 mod finder;
+mod git;
 mod ignored;
 mod input;
 #[cfg(feature = "lab")]
@@ -20,8 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use aakaar_protocol::{
-    AppInfo, ErrorCode, ErrorInfo, FilesChanged, PROTOCOL_VERSION, RecentProject, Request, Stream,
-    Tick,
+    AppInfo, ErrorCode, ErrorInfo, FilesChanged, GitState, PROTOCOL_VERSION, RecentProject,
+    Request, Stream, Tick,
 };
 use files::Project;
 use serde_json::{Value, json};
@@ -33,6 +34,9 @@ use terminal::Terminal;
 /// The app's one name on this computer: the window's identifier and the data folder.
 /// `src-tauri/tauri.conf.json` has to repeat it for the installers; a test compares them.
 pub const APP_ID: &str = "com.aakaario.desktop";
+
+/// The setting that says who makes the commits of a person without Git settings.
+const GIT_AUTHOR: &str = "git_author";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -60,6 +64,10 @@ pub enum Error {
     TooLarge(String),
     #[error("{0}")]
     BadPattern(String),
+    #[error("Git does not know your name and email address yet")]
+    NoAuthor,
+    #[error("{0}")]
+    Git(String),
     #[error("{0}: {1}")]
     File(String, std::io::Error),
     #[error("database: {0}")]
@@ -83,6 +91,8 @@ impl Error {
             Self::NotText(_) => ErrorCode::NotText,
             Self::TooLarge(_) => ErrorCode::TooLarge,
             Self::BadPattern(_) => ErrorCode::BadPattern,
+            Self::NoAuthor => ErrorCode::NoAuthor,
+            Self::Git(_) => ErrorCode::Git,
             _ => ErrorCode::Internal,
         }
     }
@@ -228,6 +238,42 @@ impl Core {
                 };
                 json!(self.files(project, named).await?)
             }
+            Request::GitStart { project } => json!(self.files(project, Project::git_start).await?),
+            Request::GitStage { project, paths } => {
+                json!(
+                    self.files(project, move |files| files.git_stage(paths))
+                        .await?
+                )
+            }
+            Request::GitUnstage { project, paths } => {
+                json!(
+                    self.files(project, move |files| files.git_unstage(paths))
+                        .await?
+                )
+            }
+            Request::GitDiscard { project, path } => {
+                json!(
+                    self.files(project, move |files| files.git_discard(&path))
+                        .await?
+                )
+            }
+            Request::GitCommit { project, message } => {
+                let author = saved(db::load_setting(&self.db(), GIT_AUTHOR)?)?;
+                let author = serde_json::from_value(author)?;
+                let commit = move |files: &Project| files.git_commit(&message, author);
+                json!(self.files(project, commit).await?)
+            }
+            Request::SaveGitAuthor { author } => {
+                git::check(&author)?;
+                let author = serde_json::to_string(&author)?;
+                json!(db::save_setting(&self.db(), GIT_AUTHOR, &author)?)
+            }
+            Request::GitLast { project, path } => {
+                json!(
+                    self.files(project, move |files| files.git_last(&path))
+                        .await?
+                )
+            }
             Request::ResizeTerminal { id, cols, rows } => {
                 json!(self.terminal(id)?.resize(cols, rows)?)
             }
@@ -285,6 +331,13 @@ impl Core {
                         send(Event::Json(changed));
                     }
                 }))
+            }
+            Stream::Git { project } => {
+                let project = self.project(project)?;
+                let changes = project.watcher.subscribe().await;
+                let send = move |state: &GitState| send(Event::Json(json!(state)));
+                let project = Arc::downgrade(&project);
+                Task::boxed(tokio::spawn(git::follow(project, changes, send)))
             }
             Stream::Terminal {
                 project,

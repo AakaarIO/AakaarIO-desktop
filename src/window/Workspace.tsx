@@ -5,6 +5,8 @@ import { EditorArea } from "../editor/EditorArea";
 import { useTabs } from "../editor/tabs";
 import { FileTree } from "../files/FileTree";
 import { collapseFolders, newFile, newFolder } from "../files/actions";
+import { useGit } from "../git/git";
+import { GitPanel } from "../git/GitPanel";
 import { searchInFiles } from "../search/actions";
 import { SearchPanel } from "../search/SearchPanel";
 import { setLayout, useApp } from "../store";
@@ -95,6 +97,7 @@ function LeftPanel() {
       >
         {panel === "files" && <FileTree />}
         {panel === "search" && <SearchPanel />}
+        {panel === "git" && <GitPanel />}
       </section>
     </div>
   );
@@ -117,8 +120,11 @@ function StatusBar() {
       data-area="status"
       className="flex h-6 shrink-0 items-center justify-between border-t border-line px-2 text-[12px] text-muted"
     >
-      <span className="truncate" title={project?.root}>
-        {project?.name}
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate" title={project?.root}>
+          {project?.name}
+        </span>
+        <Branch />
       </span>
       <span className="flex items-center">
         {cursor && (
@@ -132,5 +138,17 @@ function StatusBar() {
         <ActionButton action={openPalette}>Commands</ActionButton>
       </span>
     </footer>
+  );
+}
+
+function Branch() {
+  const git = useGit(({ state }) => state);
+  if (git?.state !== "ready") return null;
+  const name = git.branch ?? `commit ${git.head?.slice(0, 7)}`;
+  return (
+    <ActionButton action={showGit} label={`Branch ${name}. ${showGit.title}`} className="min-w-0">
+      <GitBranch size={13} className="shrink-0" />
+      <span className="max-w-60 truncate">{name}</span>
+    </ActionButton>
   );
 }

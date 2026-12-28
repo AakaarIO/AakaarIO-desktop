@@ -1,6 +1,7 @@
 import { Component, type ReactNode, useEffect } from "react";
 import { onKeyDown } from "./actions";
 import { beforeClose } from "./core";
+import { AuthorQuestion, DiscardQuestion } from "./git/dialogs";
 import { beforeQuit, start } from "./project";
 import { FileFinder } from "./search/FileFinder";
 import { useApp } from "./store";
@@ -50,6 +51,8 @@ export function App() {
       {overlay === "palette" && <Palette />}
       {overlay === "files" && project && <FileFinder />}
       {overlay === "folder" && <FolderField />}
+      {overlay === "author" && <AuthorQuestion />}
+      {overlay === "discard" && <DiscardQuestion />}
       <Notice />
     </>
   );

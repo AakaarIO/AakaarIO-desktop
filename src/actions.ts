@@ -1,6 +1,7 @@
 import { type Action, run } from "./action";
 import * as editor from "./editor/actions";
 import * as files from "./files/actions";
+import * as git from "./git/actions";
 import * as search from "./search/actions";
 import { isShellKey, keyOf } from "./keys";
 import { useApp } from "./store";
@@ -13,6 +14,7 @@ export const actions: Action[] = [
   ...Object.values(search),
   ...Object.values(editor),
   ...Object.values(terminal),
+  ...Object.values(git),
   ...Object.values(window),
 ];
 

@@ -20,6 +20,8 @@ lab = [
 [dependencies]
 aakaar-protocol.workspace = true
 directories = "=6.0.0"
+# libgit2 is built in. Without its network features: they would bring in OpenSSL.
+git2 = { version = "=0.22.0", default-features = false, features = ["vendored-libgit2"] }
 grep-matcher = "=0.1.10"
 grep-regex = "=0.1.15"
 grep-searcher = "=0.1.18"

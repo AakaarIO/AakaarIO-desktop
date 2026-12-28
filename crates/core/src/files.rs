@@ -11,7 +11,7 @@ use aakaar_protocol::{Entry, EntryKind, FileText};
 
 use crate::ignored::Ignored;
 use crate::watch::Watcher;
-use crate::{Error, lock};
+use crate::{Error, git, lock};
 
 /// Files over this size are not opened as text.
 pub const MAX_TEXT: u64 = 20 * 1024 * 1024;
@@ -22,6 +22,7 @@ pub struct Project {
     pub root: PathBuf,
     pub ignored: Arc<Ignored>,
     pub watcher: Watcher,
+    pub git: git::Shared,
     /// Held from comparing a file's stamp until it is replaced.
     writing: Mutex<()>,
 }
@@ -34,6 +35,7 @@ impl Project {
             watcher: Watcher::start(root.clone(), ignored.clone())?,
             root,
             ignored,
+            git: git::Shared::default(),
             writing: Mutex::default(),
         })
     }
@@ -77,10 +79,8 @@ impl Project {
     pub fn read(&self, path: &str) -> Result<FileText, Error> {
         let bytes = self.bytes(path, &self.existing(path)?)?;
         let stamp = stamp(&bytes);
-        match String::from_utf8(bytes) {
-            Ok(text) if !text.contains('\0') => Ok(FileText { text, stamp }),
-            _ => Err(Error::NotText(path.into())),
-        }
+        let text = text(path, bytes)?;
+        Ok(FileText { text, stamp })
     }
 
     /// Replaces a file's text in one step and returns the new stamp. `base` is the stamp of the
@@ -186,12 +186,31 @@ impl Project {
         Ok(self.inside(path, folder)?.join(name))
     }
 
+    /// The place of a file that Git may know, whether or not it is there. Git does not follow
+    /// links, so none may be on the way.
+    pub fn unlinked(&self, path: &str) -> Result<PathBuf, Error> {
+        let inside = relative(path)?;
+        let mut folders = inside.ancestors().skip(1);
+        let linked = folders.any(|folder| self.root.join(folder).is_symlink());
+        if linked || inside.file_name().is_none() {
+            return Err(Error::OutsideProject(path.into()));
+        }
+        Ok(self.root.join(inside))
+    }
+
     fn inside(&self, path: &str, full: PathBuf) -> Result<PathBuf, Error> {
         if full.starts_with(&self.root) {
             Ok(full)
         } else {
             Err(Error::OutsideProject(path.into()))
         }
+    }
+}
+
+pub fn text(path: &str, bytes: Vec<u8>) -> Result<String, Error> {
+    match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => Ok(text),
+        _ => Err(Error::NotText(path.into())),
     }
 }
 
@@ -206,7 +225,7 @@ fn relative(path: &str) -> Result<&Path, Error> {
     }
 }
 
-fn failed(path: &str, error: io::Error) -> Error {
+pub fn failed(path: &str, error: io::Error) -> Error {
     match error.kind() {
         io::ErrorKind::NotFound => Error::NotFound(path.into()),
         io::ErrorKind::AlreadyExists => Error::AlreadyExists(path.into()),

@@ -19,8 +19,9 @@ let started = false;
 /**
  * The real app, driven by a script: `?lab=app&project=<folder>` and then `&tree=<folder in it>` to
  * time scrolling, `&type=1` to time typing in a file of 50,000 lines (with `&search=1` too, while
- * searches run), `&terminal=<large text file>` to time the terminal, `&dialog=1` to open the folder
- * dialog. `&nogpu=1` is a computer without WebGL. The results are in `lab-report.json` in the data folder.
+ * searches run, or `&git=1` while the core looks at the repository), `&terminal=<large text file>`
+ * to time the terminal, `&dialog=1` to open the folder dialog. `&nogpu=1` is a computer without
+ * WebGL. The results are in `lab-report.json` in the data folder.
  */
 export function AppLab() {
   useEffect(() => {
@@ -42,8 +43,11 @@ async function drive() {
   await openProject(query.get("project")!);
   if (query.has("type")) {
     const files = [await typing("large-1.ts"), await typing("large-2.ts")];
-    if (!query.has("search")) return report({ typing: files });
     const { theView } = await import("../editor/documents");
+    if (query.has("git")) {
+      return report({ typing: files, looking: await whileLooking(() => typeInMiddle(theView)) });
+    }
+    if (!query.has("search")) return report({ typing: files });
     await report({ typing: files, searching: await whileSearching(() => typeInMiddle(theView)) });
   }
   if (query.has("tree")) await report(await scrolling(query.get("tree")!));
@@ -70,6 +74,26 @@ async function typing(path: string) {
   const soon = await typeInMiddle(theView);
   await wait(4000);
   return { open_ms, soon, later: await typeInMiddle(theView) };
+}
+
+/** Has the core read the state of the repository again and again, without a pause. */
+async function whileLooking<T>(work: () => Promise<T>) {
+  const project = useApp.getState().project!.id;
+  let done = false;
+  let looks = 0;
+  const loop = (async () => {
+    while (!done) {
+      await new Promise<void>((seen) => {
+        const stream = { stream: "git", project } as const;
+        const git = core.subscribe(stream, () => void git.then((it) => it.stop()).then(seen));
+      });
+      looks++;
+    }
+  })();
+  const result = await work();
+  done = true;
+  await loop;
+  return { looks, ...result };
 }
 
 /** Searches for something else again and again, with the results on the screen. */

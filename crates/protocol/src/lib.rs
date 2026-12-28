@@ -94,6 +94,43 @@ pub enum Request {
         project: u32,
         paths: Vec<String>,
     },
+    /// Starts a repository in a project that has none.
+    GitStart {
+        project: u32,
+    },
+    /// Puts files as they are on disk into the next commit. Without paths: every changed file
+    /// except those with a conflict.
+    GitStage {
+        project: u32,
+        paths: Option<Vec<String>>,
+    },
+    /// Takes files out of the next commit. Nothing changes on disk. Without paths: all of them.
+    GitUnstage {
+        project: u32,
+        paths: Option<Vec<String>>,
+    },
+    /// Brings a file back as it was staged, or else committed. What is on disk goes to the
+    /// system's trash; for a file that Git does not know, that is all.
+    GitDiscard {
+        project: u32,
+        path: String,
+    },
+    /// Commits what is staged. The author comes from the person's Git settings. If those have
+    /// none, it is the one from [`Request::SaveGitAuthor`], and without that either it fails with
+    /// `no_author`.
+    GitCommit {
+        project: u32,
+        message: String,
+    },
+    /// Kept in the app's settings, not in the person's Git settings.
+    SaveGitAuthor {
+        author: GitAuthor,
+    },
+    /// The text of a file in the last commit. Empty if it was not in there.
+    GitLast {
+        project: u32,
+        path: String,
+    },
     /// Call it when the terminal on the screen has another size.
     ResizeTerminal {
         id: u32,
@@ -139,6 +176,13 @@ pub struct Commands {
     pub delete_entry: (),
     pub find_files: Vec<String>,
     pub named_files: Vec<Option<String>>,
+    pub git_start: (),
+    pub git_stage: (),
+    pub git_unstage: (),
+    pub git_discard: (),
+    pub git_commit: (),
+    pub save_git_author: (),
+    pub git_last: String,
     pub resize_terminal: (),
     pub ack_terminal: (),
     pub write: (),
@@ -152,6 +196,10 @@ pub enum Stream {
     /// What changed in a project's files, about ten times a second at most. The contents of
     /// folders that Git ignores are left out.
     Files {
+        project: u32,
+    },
+    /// How the project stands in Git: now, and again after every change.
+    Git {
         project: u32,
     },
     /// The person's shell in the project's folder, by the id of the stream. Its output is bytes;
@@ -178,6 +226,7 @@ pub enum Stream {
 pub struct Streams {
     pub tick: Tick,
     pub files: FilesChanged,
+    pub git: GitState,
     #[ts(type = "ArrayBuffer")]
     pub terminal: Vec<u8>,
     pub search: SearchResults,
@@ -285,6 +334,55 @@ pub struct LineMatch {
     pub marks: Vec<(u32, u32)>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum GitState {
+    /// The project has no repository.
+    None,
+    /// The project is a part of the repository in this folder.
+    Within { folder: String },
+    /// There is one, but it cannot be read. The message says why.
+    Failed { message: String },
+    Ready {
+        /// None if a commit is checked out instead of a branch.
+        branch: Option<String>,
+        /// The last commit. None before the first one.
+        head: Option<String>,
+        staged: GitChanges,
+        /// What is on disk and not staged. A file can be in both.
+        changed: GitChanges,
+    },
+}
+
+/// The first files of a list, by path, and how many there are in all.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GitChanges {
+    pub files: Vec<GitChange>,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct GitChange {
+    pub path: String,
+    pub kind: GitChangeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GitChangeKind {
+    Added,
+    Changed,
+    Deleted,
+    /// Two versions of it were not put together yet. Staging it says that they are.
+    Conflict,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct GitAuthor {
+    pub name: String,
+    pub email: String,
+}
+
 /// Why a command or a stream failed.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ErrorInfo {
@@ -313,6 +411,10 @@ pub enum ErrorCode {
     TooLarge,
     /// The regular expression or a file pattern of a search is wrong. The message says how.
     BadPattern,
+    /// Neither the person's Git settings nor the app's say who makes a commit.
+    NoAuthor,
+    /// Git cannot do this. The message says why.
+    Git,
     /// A file, a process or the database failed. The message says how.
     Internal,
 }
