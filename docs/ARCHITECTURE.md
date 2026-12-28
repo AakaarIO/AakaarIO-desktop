@@ -1,12 +1,12 @@
 # AakaarIO Desktop — architecture
 
-**Status:** plan v2, 2026-12-26: revised after Phase 0. Every number marked "measured" comes
-from [Spike notes](SPIKES.md), on Linux only. Replaces the two PDF proposals (`AakaarIO-Desktop.pdf`,
+**Status:** plan v3, 2026-12-29: revised after Phase 1. Every number marked "measured" comes
+from [Spike notes](SPIKES.md) or [Baselines](BASELINES.md), on Linux only. Replaces the two PDF proposals (`AakaarIO-Desktop.pdf`,
 `AakaarIO-Desktop-Stack.pdf`) wherever they differ; section 2 lists every difference.
 **Repo:** this plan lives in `AakaarIO/AakaarIO-desktop`, at `docs/`. "The website repo" means
 `AakaarIO/AakaarIO_Web` (UI-Server, API-Server, Orion); paths such as `API-Server/…`,
 `UI-Server/…`, `design-kit/…` and `docs/brain/…` are in that repo.
-**Links:** → [Roadmap](ROADMAP.md) · [Phase 1 task cards](tasks/phase-1.md) · [Spike notes](SPIKES.md) · [AI layer](AI-LAYER.md) · website repo: [System map](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/system-map.md) · [Agent workflow](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/agent-workflow.md)
+**Links:** → [Roadmap](ROADMAP.md) · [Phase 2 task cards](tasks/phase-2.md) · [Spike notes](SPIKES.md) · [Baselines](BASELINES.md) · [AI layer](AI-LAYER.md) · website repo: [System map](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/system-map.md) · [Agent workflow](https://github.com/AakaarIO/AakaarIO_Web/blob/main/docs/brain/agent-workflow.md)
 
 ## 1. What we are building
 
@@ -382,6 +382,24 @@ Three layers, with one rule: files are the truth, everything else can be rebuilt
   must not set a background colour (WebKitGTK paints it into every frame). The proxy only
   ever fronts a dev server the supervisor started, never a port named by the UI.
 
+**Decided for Phase 2** (2026-12-29):
+
+- **Trust.** A project the app created starts its dev server when opened. Any other folder
+  starts nothing until the person presses Run. Trust is a row in `app.db` for that folder,
+  never a file inside the project.
+- **Whose Node.** Dev servers and installs get the managed Node and pnpm first in `PATH`.
+  The person's terminals get them last: their own tools win, and a person with none still
+  has `node`. One managed Node serves the dev servers and, from Phase 3, the engine.
+- **Installs** use the lockfile exactly and do not run dependency scripts, except for the
+  packages a starter lists. The package store is shared between projects.
+- **Ports.** The core chooses the port and keeps it for a project between runs when it is
+  free, so the page's saved data survives a restart.
+- **Starters** are two for now (`site`, `react-app`), built into the app until the catalog
+  of Phase 4. A full-stack starter, Python and `uv` wait for the `build-app` flow.
+- **Other people's projects.** Preview is set up for Vite and Next.js projects. For anything
+  else the app says so, and the terminal works as before.
+- **Where the preview lives** is decided by card P2-4 (section 13, first row).
+
 ## 10. Design
 
 | Step | What | Phase |
@@ -447,14 +465,21 @@ with the Rust core (Track C in the roadmap).
 
 | Threat | Defence |
 |---|---|
-| Generated app attacks the desktop app | Preview is a cross-origin sandboxed iframe behind the proxy; Tauri capabilities expose commands to the app's own origin only; strict CSP. **Known weak point (measured):** on WebKitGTK a frame can reach Tauri's IPC entry points, and only Tauri's per-launch key stops a forged command. Tauri also prints that key to stderr when it receives a wrong one. So: the app's stderr never goes anywhere the preview, the agent or a crash report can read; the forged-command probes run on every Tauri upgrade; and Phase 2 must show that a forged command is still refused when the key is known. If it is not, the preview moves to its own webview with no commands |
+| Generated app attacks the desktop app | Preview is a cross-origin sandboxed iframe behind the proxy; Tauri capabilities expose commands to the app's own origin only; strict CSP. **Known weak point (measured):** on WebKitGTK a frame can reach Tauri's IPC entry points, and only Tauri's per-launch key stops a forged command. Tauri also prints that key to stderr when it receives a wrong one. So: the app's stderr never goes anywhere the preview, the agent or a crash report can read; the forged-command probes run on every Tauri upgrade; and Phase 2 must show that a forged command is still refused when the key is known (card P2-4). The rule: refused on every system that ran the test, and the preview stays a sandboxed frame; not refused anywhere, or not run on a system, and the preview is its own webview with no commands on every system |
 | Agent or generated code damages the machine or sends data out | Workspace-only file access (canonical paths, no symlink escapes); every child process starts through one `Sandbox::spawn(profile, …)` call. **Our sandbox is the outer one and limits both files and network:** the engine's own sandbox stops writes outside the project but lets its shell reach any host and read any file the engine can see (measured). Inside our sandbox the only reachable address is the core's own proxy |
 | Credentials stolen by a command the agent runs | No credential ever enters the sandbox. The engine is given a placeholder; the core's model proxy adds the real token on the way out ([AI layer](AI-LAYER.md) A10) |
+| A folder makes the app run something | Opening a folder runs nothing from it. A dev command starts only for a project the app created, or after the person presses Run; that trust is stored in `app.db`, not in the folder. The file system's root, the home folder itself and the app's data folder cannot be opened as projects. The file commands refuse `.git`; only the Git commands reach it |
 | Bad change | Checkpoint before every turn; one-click rewind; Git |
 | Prompt injection (web pages, files, MCP results) | Tool results are marked as data; actions that leave the machine or go public never auto-approve in any mode; same wrapping as `prompt_safety.py` |
 | Secrets leak to a model or log | `.env` values are never sent (keys only); redaction in logs and events; secret scan before deploy; tokens only in the OS keychain |
 | Stolen token | Short access tokens, rotating refresh tokens, device revocation |
 | Tampered update or toolchain | Signed updates (Tauri updater); checksums on every download |
+
+**For the first Phase 3 cards (from the Phase 1 review):** the path checks make a path
+canonical and then use it, which is two steps. Nothing can get between them today. Once the
+agent runs commands in the project, it could swap a folder for a link in that gap, so the
+file commands must then open files relative to the project folder in one step, or the
+sandbox must make such a link useless.
 
 Always ask, in every mode: production deploy, `git push`, reading outside the workspace,
 adding an MCP server, sending a file from a Source to a cloud model for the first time.
@@ -494,16 +519,17 @@ from Phase 0.
 
 | Metric | Budget |
 |---|---|
-| Installer download | ≤ 30 MB |
-| Cold start to a usable window | ≤ 1.0 s (warm ≤ 0.4 s). Measured: 545–660 ms cold, 309–365 ms warm; the very first start of a new build once took 1,104 ms |
-| Memory, empty window after 10 s | ≤ 350 MB. Measured 285–319 MB, most of it WebKitGTK, so the first budget of 250 MB was never reachable |
-| Memory, project open with editor and terminal, no agent session | ≤ 450 MB (measured 379 MB with a terminal only) |
+| Installer download | ≤ 30 MB for `.deb`, `.dmg` and `.exe` (measured: `.deb` 5.9 MB). An `.AppImage` carries its own web engine, so it is recorded and not held to this |
+| Cold start to a usable window | ≤ 1.0 s (warm ≤ 0.4 s, as the median of twenty starts). Measured after Phase 1: 553–643 ms cold, 361–393 ms warm, up from 309–365. Nothing added after Phase 1 may run before the first paint |
+| Memory, empty window after 10 s | ≤ 350 MB. Measured 317–330 MB, most of it WebKitGTK. Phase 1 looked for cheap savings and found none worth keeping |
+| Memory, project open with editor and terminal, no agent session | ≤ 450 MB, with files of ordinary size open. Measured 426–440 MB on a 50,000-file project. Very large files are outside this budget: two files of 50,000 lines take 598–644 MB (recorded, revisited in Phase 8) |
+| Memory, the app with a preview running | To be measured in Phase 2 and budgeted then. The dev server and Node are the project's own memory and are recorded separately |
 | Memory, with one agent session | ≤ 700 MB. One engine process is 194–228 MB (measured). One session at a time by default; the engine stops after five idle minutes |
 | First-run download (Node runtime + engine) | ≤ 80 MB, with progress shown. Measured 52 MB with a trimmed engine; the full engine is at least 251 MB, so trimming is required |
 | Initial UI JavaScript | ≤ 300 KB gzipped; editor, terminal, diff and canvas load on demand |
-| Typing in a 50,000-line file | Interim: median ≤ 25 ms and worst ≤ 60 ms per key (measured 21–23 and 59 ms; the cost is syntax highlighting, not file size, and Chromium is also over 16 ms). Target, after the Phase 1 investigation: median ≤ 16 ms |
-| File finder in a 50,000-file repo | first results < 50 ms |
-| Full-text search | first results < 100 ms, streaming |
+| Typing in a 50,000-line file | Median ≤ 16 ms and worst ≤ 60 ms per key. Measured after Phase 1: 10–12 and 40–46 ms, also while a search runs |
+| File finder in a 50,000-file repo | first results < 50 ms (measured 1–2 ms) |
+| Full-text search | first results < 100 ms, streaming (measured 31–35 ms) |
 | Agent stream | 60 fps while streaming; no dropped input |
 
 Memory budgets are in MB of 1,000,000 bytes, as `scripts/baseline.py` reports them, on Linux
@@ -570,11 +596,13 @@ is incremental and pauses while the user types; no feature ships without checkin
 |---|---|---|
 | O1 | **Models and cost.** Resolved: paid Claude, OpenAI, Gemini keys and Sarvam. Still open: credit prices per role in ACE, and enabling 30-day data retention on the Anthropic account if Opus 5.6 is the coder | Set prices before Phase 4 from measured cost per finished task |
 | O9 | **Engine risk.** `dsh` is a developer preview, unaudited, with breaking changes announced, and uploads session data by default | Pin the version, run it inside our sandbox, turn uploads off and test that they are off, keep the ACP seam so it can be replaced. P0-8 decides |
-| O2 | **Visibility and licence of the desktop repo.** The website repo is public and MIT. This repo can be private, or public under MIT or another licence | Start private with no licence file: a private repo can be opened later, a public one cannot be taken back, and the skills and prompts are product value. Either way, no Zed (GPL) code. Check the GitHub plan first: private repos have metered CI minutes, and branch protection on private repos may need a paid plan |
+| O2 | **Visibility and licence of the desktop repo.** It was created private and is public since Phase 1, with no licence file. So anyone can read the code and these plans, including the weak points named in section 13, and nobody has the right to use it | Decide one way or the other. Public needs a licence and a decision on what stays out of the repo (skills, prompts and evals are product value). Private costs CI minutes for macOS and Windows. Either way, no Zed (GPL) code |
+| O12 | **`xdiff` in `libgit2`.** `libgit2` is under GPL-2.0 with a linking exception, which was approved. Its diff code, `xdiff`, is LGPL-2.1-or-later and is always compiled in. The LGPL asks that a person can replace that library in the app they received | Three ways: keep it and meet the LGPL (ship its notice, and keep the app's source or its object files available so it can be relinked; simple while the repo is public); replace `libgit2` with a Rust library under MIT or Apache-2.0, as a time-boxed card, since the app uses only status, stage, commit, discard and compare; or call the person's own `git`, which breaks "works without Git installed". Recommended: the first now, and the second as a card before beta. This is a legal question; have someone who knows licences confirm it |
+| O13 | **Four licences in use that are not on the approved list:** Unicode-3.0 (Unicode tables), Zlib, BlueOak-1.0.0 (a build tool, not shipped), OFL-1.1 (the two fonts) | All four are permissive. Approve them; the fonts' licence text must ship with the app. Phase 2 adds a CI check so that a new licence cannot arrive unnoticed |
 | O3 | **Signing.** Apple Developer account (notarisation) and a Windows code-signing certificate | Start both now; they take days and block Phase 9 |
-| O10 | **App identity.** The window uses `com.aakaario.desktop`; the core's data folder uses a different name. The identifier fixes the data folder, the keychain entries and the update channel, so it is costly to change after the first tester | Confirm `com.aakaario.desktop` (it should match a domain we own) and supply an icon before Phase 1 ends. Phase 1 makes the core use the same identity |
-| O11 | **CI cannot run.** GitHub refuses to start jobs on this repo: a payment failed or the spending limit is too low | Fix under Billing & plans. Until then every check is run by hand on one machine |
-| O4 | **Mac and Windows test machines.** This machine covers Linux only, and every Phase 0 result is Linux-only | CI builds every OS; someone must run the smoke test on real hardware each release |
+| O10 | **App identity.** The window uses `com.aakaario.desktop`; the core's data folder uses a different name. The identifier fixes the data folder, the keychain entries and the update channel, so it is costly to change after the first tester | Done in Phase 1: one identity, `com.aakaario.desktop`, in the window and the core. Still open: the icon is a placeholder |
+| O11 | **CI cannot run.** GitHub refuses to start jobs on this repo: a payment failed or the spending limit is too low | Done: CI has run since 2026-12-27, four jobs |
+| O4 | **Mac and Windows test machines.** This machine covers Linux only, and every Phase 0 result is Linux-only | Phase 2 builds and tests macOS and Windows in CI. That does not replace a real computer: the terminal, the file watcher, the trash, quitting and both web engines have never run on either. Needed now |
 | O5 | **Backend hosting.** Full-stack apps can't ship until Site Host runs containers and provisions a database | Separate cloud project; decide whether beta is "sites and front-end apps" only |
 | O6 | **Linux webview.** WebKitGTK is the weakest target (and has known Wayland + NVIDIA rendering bugs) | Phase 0 spikes run on it first; we find out in week one |
 | O7 | **Two generators.** The web Python pipeline and the desktop harness will drift | After beta, run the same harness headless in cloud workers for the web builder and for unattended maintenance fixes. This is also step 2 of the system-design priority list |
