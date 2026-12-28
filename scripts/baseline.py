@@ -67,15 +67,18 @@ def family(app):
 
 
 def look(app):
-    """Megabytes in memory (shared pages counted once), megabytes read from disk so far, and
-    the files the processes have loaded."""
-    memory = disk = 0
+    """Megabytes in memory by process (shared pages counted once), megabytes read from disk so
+    far, and the files the processes have loaded."""
+    memory = {}
+    disk = 0
     files = set()
     for process in family(app):
-        memory += int(re.search(r"^Pss:\s+(\d+)", (process / "smaps_rollup").read_text(), re.M)[1]) * 1024
+        name = (process / "comm").read_text().strip()
+        pss = int(re.search(r"^Pss:\s+(\d+)", (process / "smaps_rollup").read_text(), re.M)[1])
+        memory[name] = memory.get(name, 0) + pss * 1024 / MB
         disk += int(re.search(r"^read_bytes: (\d+)", (process / "io").read_text(), re.M)[1])
         files |= set(re.findall(r" (/\S+)$", (process / "maps").read_text(), re.M))
-    return memory / MB, disk / MB, files
+    return memory, disk / MB, files
 
 
 def forget(files):
@@ -135,7 +138,7 @@ def main():
             disk.append(read)
         rows += [("First paint, cold", statistics.median(cold), 1000, "ms"),
                  ("First paint, warm", statistics.median(warm), 400, "ms"),
-                 ("Memory after 10 s idle", memory, 350, "MB")]
+                 ("Memory after 10 s idle", sum(memory.values()), 350, "MB")]
 
     print("\n| Metric | Measured | Budget | |\n|---|---|---|---|")
     for name, value, budget, unit in rows:
@@ -144,6 +147,7 @@ def main():
     if "--sizes" not in sys.argv:
         print(f"\nCold: {[round(t) for t in cold]} ms, reading {[round(d) for d in disk]} MB from disk")
         print(f"Warm: {[round(t) for t in warm]} ms")
+        print("Memory: " + ", ".join(f"{name} {size:.0f} MB" for name, size in memory.items()))
         if saving_power():
             print("This computer is saving power: do not compare these times with other runs.")
     if names := lab_names():
