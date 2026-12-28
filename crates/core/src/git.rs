@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use aakaar_protocol::{FilesChanged, GitAuthor, GitChange, GitChangeKind, GitChanges, GitState};
@@ -16,8 +16,7 @@ use git2::{
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, watch};
-use tokio::task::spawn_blocking;
+use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::files::{self, MAX_TEXT, Project, TEMPORARY};
 use crate::watch::system_watcher;
@@ -68,8 +67,22 @@ pub async fn follow(
         return;
     };
     let mut repository = changed.subscribe();
-    // Without it, only what other programs do to the repository goes unnoticed.
-    let mut watcher = watch_repository(root, changed).ok();
+    let (ask, asked) = mpsc::channel::<(Arc<Project>, bool, oneshot::Sender<GitState>)>();
+    // All looks are on one thread. Every thread has a heap of its own and keeps what a look needed,
+    // about 30 MB with 50,000 files, so looks on several threads would keep that several times.
+    let looks = std::thread::Builder::new().name("git".into());
+    let started = looks.spawn(move || {
+        // Without it, only what other programs do to the repository goes unnoticed.
+        let mut watcher = watch_repository(root, changed).ok();
+        for (project, first, answer) in asked {
+            let state = project.git_state(watcher.as_mut(), first);
+            drop(project);
+            let _ = answer.send(state);
+        }
+    });
+    if started.is_err() {
+        return;
+    }
     let mut last = None;
     loop {
         let Some(project) = project.upgrade() else {
@@ -78,15 +91,11 @@ pub async fn follow(
         repository.mark_unchanged();
         while files.try_recv().is_ok() {}
         let start = Instant::now();
-        let first = last.is_none();
-        let look = spawn_blocking(move || {
-            let state = project.git_state(watcher.as_mut(), first);
-            (watcher, state)
-        });
-        let Ok((same, state)) = look.await else {
+        let (answer, state) = oneshot::channel();
+        let _ = ask.send((project, last.is_none(), answer));
+        let Ok(state) = state.await else {
             return;
         };
-        watcher = same;
         if last.as_ref() != Some(&state) {
             send(&state);
             last = Some(state);
