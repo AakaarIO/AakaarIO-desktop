@@ -434,7 +434,8 @@ New or changed in API-Server, in the website repo. Everything else is reused as 
    browser. `C` is the base64url SHA-256, without padding, of a verifier only the app has (PKCE,
    S256). `S` is 22 characters that come back unchanged.
 2. The page needs a signed-in user; otherwise it goes through `/login?next=…` and comes back. It
-   shows which account will be connected and asks "Connect this computer?".
+   shows which account will be connected and asks "Connect this computer?". Someone who signed
+   in on the way here is not asked again: the page goes on by itself.
 3. On yes it calls `POST /api/v1/app/user/auth/desktop/authorize` with the Bearer token and
    `{ "challenge": C }`. The answer is `{ "code": … }`: 16 to 1000 characters of
    `A-Z a-z 0-9 - _ .`, valid for two minutes and bound to `C` and the user. It is a signed
