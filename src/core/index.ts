@@ -24,7 +24,7 @@ export const openWebsite = isTauri()
       const address =
         page === "connect"
           ? await core.call({ cmd: "begin_sign_in" })
-          : `https://aakaario.com/${page}`;
+          : `https://aakaario.com/${page === "orion" ? "workspace/crm" : page}`;
       window.open(address, "_blank", "noopener");
     };
 

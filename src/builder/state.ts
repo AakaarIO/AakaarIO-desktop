@@ -67,7 +67,9 @@ export async function loadBuilder() {
 let saving: ReturnType<typeof setTimeout> | undefined;
 
 /** Changes what is being described. Kept for the next start, shortly after. */
-export function describe(change: Partial<Pick<Builder, "prompt" | "mode" | "niche">>) {
+export function describe(
+  change: Partial<Pick<Builder, "prompt" | "mode" | "niche">>,
+) {
   useBuilder.setState({ ...change, error: "" });
   clearTimeout(saving);
   saving = setTimeout(() => {
@@ -87,7 +89,8 @@ export const forget = (past: Past) =>
 export const forgetAll = () => keepHistory([]);
 
 type Json = Record<string, unknown>;
-const list = (value: unknown) => (Array.isArray(value) ? (value as Json[]) : []);
+const list = (value: unknown) =>
+  Array.isArray(value) ? (value as Json[]) : [];
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** The server's blueprint, as far as the plan shows it. Anything may be missing. */
@@ -96,12 +99,18 @@ export function planOf(blueprint: unknown): Plan {
   const routes = (from.api_endpoints as Json | undefined)?.endpoints;
   return {
     kind: text(from.system_type),
-    pages: list(from.pages).map((page) => ({ name: text(page.name), path: text(page.path) })),
+    pages: list(from.pages).map((page) => ({
+      name: text(page.name),
+      path: text(page.path),
+    })),
     data: list(from.entities).map((entity) => ({
       name: text(entity.name),
       fields: list(entity.attributes).map((field) => text(field.name)),
     })),
-    routes: list(routes).map((route) => ({ method: text(route.method), path: text(route.path) })),
+    routes: list(routes).map((route) => ({
+      method: text(route.method),
+      path: text(route.path),
+    })),
     tables: list(from.db_tables).map((table) => text(table.table_name)),
     roles: list((from.auth_model as Json | undefined)?.roles).map((role) =>
       typeof role === "string" ? role : text(role.name),
@@ -115,14 +124,24 @@ export async function makePlan() {
   const prompt = useBuilder.getState().prompt.trim();
   if (!prompt || planning) return;
   const same = (past: Past) => past.prompt === prompt && past.mode === mode;
-  const past = { prompt, mode, niche: mode === "frontend" ? null : niche, at: Date.now() };
+  const past = {
+    prompt,
+    mode,
+    niche: mode === "frontend" ? null : niche,
+    at: Date.now(),
+  };
   keepHistory([past, ...history.filter((one) => !same(one))].slice(0, KEPT));
   useBuilder.setState({ planning: true, error: "", plan: null });
   try {
-    const blueprint = await core.call({ cmd: "blueprint", description: prompt });
+    const blueprint = await core.call({
+      cmd: "blueprint",
+      description: prompt,
+    });
     useBuilder.setState({ plan: { of: prompt, plan: planOf(blueprint) } });
   } catch (error) {
-    useBuilder.setState({ error: error instanceof Error ? error.message : String(error) });
+    useBuilder.setState({
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
   useBuilder.setState({ planning: false });
   void loadCredits();

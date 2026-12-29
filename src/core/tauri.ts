@@ -14,7 +14,14 @@ export const pickInApp = () => invoke<string | null>("pick_folder").catch(fail);
 
 /** Pages of the website that open in the person's browser. */
 /** `connect` is the page that signs this app in. */
-export type WebPage = "signup" | "connect";
+export type WebPage =
+  | "signup"
+  | "connect"
+  | "templates"
+  | "gallery"
+  | "deployer"
+  | "maintenance"
+  | "orion";
 
 export const openInApp = (page: WebPage) => invoke<void>("open_website", { page }).catch(fail);
 

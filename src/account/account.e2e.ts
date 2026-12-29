@@ -12,12 +12,13 @@ it("signs in on the website, and out again", async ({ page, core, website }) => 
   await giveCode(page, "an-0ther-c0de-1234");
   await expect(page.getByRole("alert")).toContainText("not valid any more");
   await giveCode(page, CODE);
+  await expect(page.getByLabel("1,250 credits")).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).click();
   await expect(page.getByText("ada@example.com")).toBeVisible();
-  await expect(page.getByText("1,250 credits")).toBeVisible();
 
   // Loading the window again does not ask again.
   await page.reload();
-  await expect(page.getByText("1,250 credits")).toBeVisible();
+  await expect(page.getByLabel("1,250 credits")).toBeVisible();
   // The page never gets the token.
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("T1");
 
@@ -29,7 +30,8 @@ it("signs in on the website, and out again", async ({ page, core, website }) => 
   website.ended = false;
   await openBrowser(page);
   await giveCode(page, CODE);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("button", { name: "Sign Out" }).click();
   await expect(signInButton(page)).toBeVisible();
 });
 
@@ -38,6 +40,7 @@ it("asks to sign in before it opens the last project again", async ({ page, core
   await page.goto(core.url);
   await openBrowser(page);
   await giveCode(page, CODE);
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("button", { name: "Open folder…" }).click();
   await page.getByLabel("Path of the folder").fill(core.root);
   await page.keyboard.press("Enter");

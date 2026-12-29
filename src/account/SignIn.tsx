@@ -1,8 +1,8 @@
 import { ArrowRight, CircleAlert, ExternalLink } from "lucide-react";
 import { useState } from "react";
-import icon from "../../src-tauri/icons/icon.svg";
 import { openWebsite } from "../core";
 import { fail } from "../store";
+import { LogoMark } from "../web/Brand";
 import { AppInfo } from "../window/AppInfo";
 import { signIn, useAccount, useCode, workWithoutAccount } from "./account";
 import room from "./room.webp";
@@ -38,10 +38,11 @@ export function SignIn() {
       className="flex h-full flex-col items-center justify-center gap-4 overflow-y-auto bg-cover bg-center p-6"
       style={{ backgroundImage: `url(${room})` }}
     >
-      <p className="flex items-center gap-2 text-3xl font-bold tracking-tight text-ink-strong">
-        <img src={icon} alt="" className="size-9" />
+      <p aria-label="AakaarIO"
+        className="flex items-center text-4xl font-bold tracking-tight text-ink-strong">
+        <LogoMark />
         <span>
-          Aakaar<span className="text-accent">IO</span>
+          akaar<span className="text-accent">IO</span>
         </span>
       </p>
       <div className="flex w-full max-w-[400px] flex-col gap-4 rounded-3xl border border-accent/40 bg-[rgb(30_19_16/0.82)] px-7 pt-7 pb-5 shadow-[var(--shadow-card)] backdrop-blur-xl">

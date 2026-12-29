@@ -3,7 +3,13 @@
 
 export type Mode = "frontend" | "backend" | "fullstack";
 
-export const MODES: { id: Mode; label: string; desc: string; cta: string; example: string }[] = [
+export const MODES: {
+  id: Mode;
+  label: string;
+  desc: string;
+  cta: string;
+  example: string;
+}[] = [
   {
     id: "frontend",
     label: "Website",
@@ -31,11 +37,39 @@ export const MODES: { id: Mode; label: string; desc: string; cta: string; exampl
 ];
 
 export const NICHES = [
-  { id: "REST CRUD API", label: "Simple database", desc: "Save, edit and list any kind of item" },
-  { id: "Auth System", label: "User accounts", desc: "Let people sign up and log in" },
-  { id: "Task Manager API", label: "Tasks & teams", desc: "Projects, tasks and team members" },
-  { id: "E-commerce Backend", label: "Online store", desc: "Products, orders and a shopping cart" },
-  { id: "Blog / CMS API", label: "Blog or articles", desc: "Posts, tags and authors" },
+  {
+    id: "REST CRUD API",
+    label: "Simple database",
+    desc: "Save, edit and list any kind of item",
+  },
+  {
+    id: "Auth System",
+    label: "User accounts",
+    desc: "Let people sign up and log in",
+  },
+  {
+    id: "Task Manager API",
+    label: "Tasks & teams",
+    desc: "Projects, tasks and team members",
+  },
+  {
+    id: "E-commerce Backend",
+    label: "Online store",
+    desc: "Products, orders and a shopping cart",
+  },
+  {
+    id: "Blog / CMS API",
+    label: "Blog or articles",
+    desc: "Posts, tags and authors",
+  },
+];
+
+/** The sentence under the title changes between these. */
+export const LEDES = [
+  "Describe your idea in everyday words. We’ll turn it into a real project you can change however you like — no coding needed.",
+  "Tell us what you need — a shop, a portfolio, a booking page — and we’ll build the first version for you.",
+  "No design skills and no code. Say what you want, then change any word, colour or section afterwards.",
+  "A website, the backend behind it, or both — it all starts with a sentence.",
 ];
 
 export const IDEAS = [
@@ -68,7 +102,10 @@ const SECTIONS: [string, RegExp][] = [
   ["Articles", /blog|article|post/],
   ["Team", /team|practitioner|chef|author bio|about me/],
   ["Charts & tables", /dashboard|chart|table|data/],
-  ["Contact / booking form", /contact|form|booking|reservation|scheduling|appointment/],
+  [
+    "Contact / booking form",
+    /contact|form|booking|reservation|scheduling|appointment/,
+  ],
   ["Newsletter sign-up", /newsletter|subscription|subscribe/],
   ["Menu", /\bmenu\b/],
   ["Call to action", /footer|call-to-action|\bcta\b/],
@@ -76,7 +113,9 @@ const SECTIONS: [string, RegExp][] = [
 
 export function sectionsOf(text: string) {
   const lower = text.toLowerCase();
-  return SECTIONS.filter(([, words]) => words.test(lower)).map(([name]) => name);
+  return SECTIONS.filter(([, words]) => words.test(lower)).map(
+    ([name]) => name,
+  );
 }
 
 const DETAIL = [
@@ -94,7 +133,10 @@ export function detailOf(text: string) {
   if (length < 25) level = 0;
   else if (length < 70 || sections < 2) level = 1;
   else if (length < 150 || sections < 4) level = 2;
-  return { level, words: length ? DETAIL[level]! : "The more detail, the better" };
+  return {
+    level,
+    words: length ? DETAIL[level]! : "The more detail, the better",
+  };
 }
 
 export function timeAgo(then: number, now = Date.now()) {
@@ -106,5 +148,8 @@ export function timeAgo(then: number, now = Date.now()) {
   const days = Math.round(hours / 24);
   if (days === 1) return "yesterday";
   if (days < 7) return `${days} days ago`;
-  return new Date(then).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return new Date(then).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
 }
