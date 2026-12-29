@@ -100,6 +100,37 @@ async fn close_on_signals(app: tauri::AppHandle) -> std::io::Result<()> {
     std::process::exit(1);
 }
 
+/// P2-4: a customer's page in a webview of its own, over the right half of the window. No
+/// capability names it, so it may run no command. As a child window it moves with the app and
+/// cannot leave it.
+#[cfg(all(windows, feature = "lab"))]
+fn show_preview(app: &tauri::App, address: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+    let main = app.get_webview_window("main").ok_or("no window")?;
+    let address: tauri::Url = address.parse()?;
+    let home = address.origin();
+    let preview = WebviewWindowBuilder::new(app, "preview", WebviewUrl::External(address))
+        .parent_raw(main.hwnd()?)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .focused(false)
+        .on_navigation(move |to| to.origin() == home)
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build()?;
+    let place = move |size: PhysicalSize<u32>| {
+        let _ = preview.set_position(PhysicalPosition::new(size.width.div_ceil(2), 0));
+        let _ = preview.set_size(PhysicalSize::new(size.width / 2, size.height));
+    };
+    place(main.inner_size()?);
+    main.on_window_event(move |event| {
+        if let WindowEvent::Resized(size) = event {
+            place(*size);
+        }
+    });
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Streams::default())
@@ -107,11 +138,15 @@ fn main() {
             app.manage(Core::open_default()?);
             #[cfg(unix)]
             tauri::async_runtime::spawn(close_on_signals(app.handle().clone()));
+            #[cfg(all(windows, feature = "lab"))]
+            if let Ok(address) = std::env::var("AAKAAR_LAB_PREVIEW") {
+                show_preview(app, &address)?;
+            }
             Ok(())
         })
         .on_page_load(|webview, payload| {
             // A reloaded page cannot unsubscribe from what the old one started.
-            if payload.event() == PageLoadEvent::Started {
+            if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
                 let streams = webview.state::<Streams>();
                 let mut page = streams.page();
                 page.loads += 1;

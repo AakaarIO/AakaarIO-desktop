@@ -69,8 +69,14 @@ The last two together leak. An event over 8 KB (1 KB for bytes) waits in Tauri f
 fetch it, under a number that counts up from 0 for each webview. The frame shares the app's
 webview, so it can fetch first. While the app's page was busy for 500 ms, a hostile frame took the
 results of 2 searches out of 3, and the app showed none. With an idle page it got nothing in 3.
-A webview of its own has its own numbers and data. That it holds there is read in Tauri's code,
-not tested.
+
+**A webview of its own holds on Windows.** `show_preview` in `src-tauri/src/main.rs` (lab builds,
+`AAKAAR_LAB_PREVIEW=<address>`) puts it in a child window, with `parent_raw`. That is a stable
+part of Tauri, for Windows only. In a debug build: the same theft got nothing in 3 searches with
+the page busy; commands with the real key were refused; the page could not open a window or leave
+its origin; the child followed two resizes to the pixel; closing the app closed both. Not tested:
+hiding it behind the palette and dialogs, its memory, the hot-reload delay, keyboard focus, two
+screens with different scales, and the equivalent on Linux and macOS.
 
 `backgroundColor` does not reach a frame here: a page without a background stays white. It is set
 in `tauri.windows.conf.json` only.
