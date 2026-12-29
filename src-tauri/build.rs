@@ -7,6 +7,7 @@ fn main() {
             "subscribe",
             "unsubscribe",
             "pick_folder",
+            "open_website",
         ]),
     ))
     .expect("failed to run the Tauri build script");

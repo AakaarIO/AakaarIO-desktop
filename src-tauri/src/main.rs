@@ -6,10 +6,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aakaar_core::{Core, Event, Subscription};
 use aakaar_protocol::{ErrorCode, ErrorInfo};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, RunEvent, State, WebviewWindow};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
+use tauri_plugin_deep_link::DeepLinkExt;
 
 /// The streams of the page that is loaded now.
 #[derive(Default)]
@@ -79,6 +80,64 @@ async fn pick_folder(window: WebviewWindow) -> Option<String> {
     Some(folder.path().to_string_lossy().into_owned())
 }
 
+/// Opens a page of the website in the person's browser. The page only names which one, so nothing
+/// else can be opened this way.
+#[tauri::command]
+async fn open_website(core: State<'_, Core>, page: String) -> Result<(), ErrorInfo> {
+    let address = match &*page {
+        "signup" => "https://aakaario.com/signup".into(),
+        // The core makes the address, with what only it knows about this try.
+        "connect" => core.call(json!({ "cmd": "begin_sign_in" })).await?,
+        _ => Value::Null,
+    };
+    let opened = match address.as_str() {
+        Some(address) => open_in_browser(address),
+        None => Err(format!("no such page: {page}")),
+    };
+    opened.map_err(|message| ErrorInfo {
+        code: ErrorCode::Internal,
+        message,
+    })
+}
+
+/// Brings the window to the person, who is in another program.
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// The website ends signing in with a link that the system gives to this app.
+fn follow_links(app: &tauri::App) {
+    // Not in a test run: this is a setting of the person's account on the computer.
+    #[cfg(any(windows, target_os = "linux"))]
+    if std::env::var_os("AAKAAR_DATA_DIR").is_none() {
+        let _ = app.deep_link().register_all();
+    }
+    let handle = app.handle().clone();
+    app.deep_link().on_open_url(move |event| {
+        for link in event.urls() {
+            let handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                show(&handle);
+                handle.state::<Core>().opened_with(link.as_str()).await;
+            });
+        }
+    });
+}
+
+#[cfg(windows)]
+fn open_in_browser(address: &str) -> Result<(), String> {
+    open::that_detached(address).map_err(|error| format!("Could not open {address}: {error}"))
+}
+
+/// Elsewhere it takes a process, which has to go through the core's sandbox. Not written yet.
+#[cfg(not(windows))]
+fn open_in_browser(address: &str) -> Result<(), String> {
+    Err(format!("Open {address} in your browser."))
+}
+
 /// Being told to stop, by the system or with Ctrl-C, is like closing the window: text is saved and
 /// the shells end. If the window does not answer, the app stops without it.
 #[cfg(unix)]
@@ -133,9 +192,13 @@ fn show_preview(app: &tauri::App, address: &str) -> Result<(), Box<dyn std::erro
 
 fn main() {
     tauri::Builder::default()
+        // A second start only shows the first, and gives it the link it was started with.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_deep_link::init())
         .manage(Streams::default())
         .setup(|app| {
             app.manage(Core::open_default()?);
+            follow_links(app);
             #[cfg(unix)]
             tauri::async_runtime::spawn(close_on_signals(app.handle().clone()));
             #[cfg(all(windows, feature = "lab"))]
@@ -157,7 +220,8 @@ fn main() {
             call,
             subscribe,
             unsubscribe,
-            pick_folder
+            pick_folder,
+            open_website
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the app window")

@@ -1,5 +1,6 @@
 //! The headless core. The Tauri window and the CLI are both thin clients of [`Core`].
 
+mod cloud;
 mod db;
 mod files;
 mod finder;
@@ -68,6 +69,10 @@ pub enum Error {
     BadPattern(String),
     #[error("{0}")]
     CannotRun(String),
+    #[error("Sign in to AakaarIO first")]
+    SignedOut,
+    #[error("{0}")]
+    Cloud(String),
     #[error("Git does not know your name and email address yet")]
     NoAuthor,
     #[error("{0}")]
@@ -96,6 +101,8 @@ impl Error {
             Self::TooLarge(_) => ErrorCode::TooLarge,
             Self::BadPattern(_) => ErrorCode::BadPattern,
             Self::CannotRun(_) => ErrorCode::CannotRun,
+            Self::SignedOut => ErrorCode::SignedOut,
+            Self::Cloud(_) => ErrorCode::Cloud,
             Self::NoAuthor => ErrorCode::NoAuthor,
             Self::Git(_) => ErrorCode::Git,
             _ => ErrorCode::Internal,
@@ -119,6 +126,7 @@ pub struct Core {
     /// By stream id. The subscription owns the terminal; this finds it.
     terminals: Mutex<HashMap<u32, OfProject<Weak<Terminal>>>>,
     tasks: Arc<tasks::Tasks>,
+    cloud: Arc<cloud::Cloud>,
     db: Mutex<rusqlite::Connection>,
     #[cfg(feature = "lab")]
     lab: lab::Lab,
@@ -157,9 +165,16 @@ impl Core {
             inputs: input::Inputs::default(),
             terminals: Mutex::default(),
             tasks: Arc::default(),
+            cloud: Arc::default(),
             #[cfg(feature = "lab")]
             lab: lab::Lab::default(),
         })
+    }
+
+    /// The system opened the app with this link, which the website gives to end signing in.
+    /// The page hears how it went from the `account` stream.
+    pub async fn opened_with(&self, link: &str) {
+        self.cloud.opened_with(link).await;
     }
 
     /// Runs one command as a client sent it. Every transport calls this, so they cannot
@@ -199,6 +214,11 @@ impl Core {
                 &key,
                 &value.to_string()
             )?),
+            Request::Account => json!(self.cloud.account()?),
+            Request::BeginSignIn => json!(self.cloud.begin()?),
+            Request::FinishSignIn { answer } => json!(self.cloud.finish(&answer).await?),
+            Request::SignOut => json!(self.cloud.sign_out()?),
+            Request::Credits => json!(self.cloud.credits().await?),
             Request::ListFolder { project, path } => {
                 json!(self.files(project, move |files| files.list(&path)).await?)
             }
@@ -365,6 +385,11 @@ impl Core {
                 terminals.retain(|_, (_, terminal)| terminal.strong_count() > 0);
                 terminals.insert(id, (project, Arc::downgrade(&terminal)));
                 Box::new((self.inputs.open(id, writer, String::into_bytes), terminal))
+            }
+            Stream::Account => {
+                let cloud = self.cloud.clone();
+                let send = move |news: &_| send(Event::Json(json!(news)));
+                Task::boxed(tokio::spawn(async move { cloud.follow(send).await }))
             }
             Stream::Run { project } => {
                 let project = (project, Arc::downgrade(&self.project(project)?));

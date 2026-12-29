@@ -1,12 +1,13 @@
 import { FolderOpen } from "lucide-react";
+import { AccountLine } from "../account/AccountLine";
 import { run } from "../action";
 import { openProject } from "../project";
 import { fail, useApp } from "../store";
 import { Key } from "./ActionButton";
 import { openFolder, openPalette } from "./actions";
+import { AppInfo } from "./AppInfo";
 
 export function Welcome() {
-  const info = useApp((state) => state.info);
   const recent = useApp((state) => state.recent);
   return (
     <main className="mx-auto flex h-full max-w-lg flex-col justify-center gap-8 p-6">
@@ -49,12 +50,8 @@ export function Welcome() {
           </ul>
         </section>
       )}
-      {info && (
-        <p className="font-mono text-[12px] break-all text-muted">
-          <span data-testid="version">{info.version}</span> · {info.os} {info.arch} · data in{" "}
-          <span data-testid="data dir">{info.data_dir}</span>
-        </p>
-      )}
+      <AccountLine />
+      <AppInfo />
     </main>
   );
 }

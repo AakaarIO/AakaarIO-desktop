@@ -1,4 +1,6 @@
 import { Component, type ReactNode, useEffect } from "react";
+import { useAccount } from "./account/account";
+import { SignIn } from "./account/SignIn";
 import { onKeyDown } from "./actions";
 import { beforeClose } from "./core";
 import { AuthorQuestion, DiscardQuestion } from "./git/dialogs";
@@ -39,6 +41,7 @@ export function App() {
   const project = useApp((state) => state.project);
   const ready = useApp((state) => state.ready);
   const overlay = useApp((state) => state.overlay);
+  const asksToSignIn = useAccount(({ account, local }) => account.state === "signed_out" && !local);
   useEffect(() => {
     void start();
     beforeClose?.(beforeQuit);
@@ -47,7 +50,7 @@ export function App() {
   }, []);
   return (
     <>
-      {project ? <Workspace key={project.id} /> : ready && <Welcome />}
+      {project ? <Workspace key={project.id} /> : ready && (asksToSignIn ? <SignIn /> : <Welcome />)}
       {overlay === "palette" && <Palette />}
       {overlay === "files" && project && <FileFinder />}
       {overlay === "folder" && <FolderField />}

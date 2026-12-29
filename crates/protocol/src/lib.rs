@@ -50,6 +50,19 @@ pub enum Request {
         #[ts(type = "unknown")]
         value: serde_json::Value,
     },
+    /// Who is signed in to AakaarIO on this computer. Does not ask the server.
+    Account,
+    /// Starts signing in. Returns the address of the website's page for it, which the person's
+    /// browser has to open. A later call makes the earlier address useless.
+    BeginSignIn,
+    /// Ends signing in with what the website gave: the link that opened the app, or the code
+    /// alone, as the person can copy it there.
+    FinishSignIn {
+        answer: String,
+    },
+    SignOut,
+    /// What the person can spend, from the server. Fails with `signed_out` if the session ended.
+    Credits,
     /// Paths in a project are relative to its folder, with `/` between names. One level.
     ListFolder {
         project: u32,
@@ -180,6 +193,11 @@ pub struct Commands {
     #[ts(type = "unknown")]
     pub load_setting: serde_json::Value,
     pub save_setting: (),
+    pub account: Account,
+    pub begin_sign_in: String,
+    pub finish_sign_in: Account,
+    pub sign_out: (),
+    pub credits: f64,
     pub list_folder: Vec<Entry>,
     pub read_file: FileText,
     pub write_file: String,
@@ -225,6 +243,7 @@ pub enum Stream {
         cols: u16,
         rows: u16,
     },
+    Account,
     /// How the project's dev server is doing: now, and again after every change.
     Run {
         project: u32,
@@ -252,6 +271,7 @@ pub struct Streams {
     pub git: GitState,
     #[ts(type = "ArrayBuffer")]
     pub terminal: Vec<u8>,
+    pub account: AccountNews,
     pub run: RunState,
     pub run_log: RunLog,
     pub search: SearchResults,
@@ -361,6 +381,21 @@ pub struct LineMatch {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
+pub enum Account {
+    SignedOut,
+    SignedIn { email: String },
+}
+
+/// Who is signed in: when the stream starts, and after every change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AccountNews {
+    pub account: Account,
+    /// Why signing in from the browser did not work, if that is the news.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum RunState {
     /// It was not started since the project was opened.
     Idle,
@@ -462,6 +497,10 @@ pub enum ErrorCode {
     BadPattern,
     /// The app cannot run this project. The message says why.
     CannotRun,
+    /// Nobody is signed in to AakaarIO, or the session has ended.
+    SignedOut,
+    /// AakaarIO refused, or cannot be reached. The message says which.
+    Cloud,
     /// Neither the person's Git settings nor the app's say who makes a commit.
     NoAuthor,
     /// Git cannot do this. The message says why.

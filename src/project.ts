@@ -1,4 +1,5 @@
 import type { StoreApi } from "zustand";
+import { loadAccount } from "./account/account";
 import { core, pickFolder } from "./core";
 import type { FilesChanged } from "./core/bindings";
 import * as tabs from "./editor/tabs";
@@ -47,6 +48,7 @@ const LAST = "project";
 export async function start() {
   try {
     await loadStart();
+    await loadAccount();
     const last = await core.call({ cmd: "load_setting", key: LAST });
     const there = useApp.getState().recent.some(({ root, missing }) => root === last && !missing);
     if (there) await openProject(last as string);

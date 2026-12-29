@@ -9,6 +9,7 @@
     "allow-subscribe",
     "allow-unsubscribe",
     "allow-pick-folder",
+    "allow-open-website",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-destroy"

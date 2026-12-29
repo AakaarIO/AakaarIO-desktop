@@ -12,6 +12,12 @@ const fail = (error: ErrorInfo | string) => {
 /** Resolves with the folder's path, or null if the person chose none. */
 export const pickInApp = () => invoke<string | null>("pick_folder").catch(fail);
 
+/** Pages of the website that open in the person's browser. */
+/** `connect` is the page that signs this app in. */
+export type WebPage = "signup" | "connect";
+
+export const openInApp = (page: WebPage) => invoke<void>("open_website", { page }).catch(fail);
+
 /** The window closes if the work says it may, or after two seconds without an answer. */
 export const beforeCloseInApp = (work: () => Promise<boolean>) => {
   const patience = () => new Promise<boolean>((done) => setTimeout(done, 2000, true));

@@ -1,12 +1,12 @@
 // Generated from crates/protocol by `npm run bindings`. Do not edit.
 
-export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "load_setting", key: string, } | { "cmd": "save_setting", key: string, value: unknown, } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "find_files", project: number, query: string, } | { "cmd": "named_files", project: number, paths: Array<string>, } | { "cmd": "git_start", project: number, } | { "cmd": "git_stage", project: number, paths: Array<string> | null, } | { "cmd": "git_unstage", project: number, paths: Array<string> | null, } | { "cmd": "git_discard", project: number, path: string, } | { "cmd": "git_commit", project: number, message: string, } | { "cmd": "save_git_author", author: GitAuthor, } | { "cmd": "git_last", project: number, path: string, } | { "cmd": "run_project", project: number, } | { "cmd": "restart_project", project: number, } | { "cmd": "stop_project", project: number, } | { "cmd": "resize_terminal", id: number, cols: number, rows: number, } | { "cmd": "ack_terminal", id: number, bytes: number, } | { "cmd": "write", id: number, data: Array<string>, };
+export type Request = { "cmd": "app_info" } | { "cmd": "open_project", path: string, } | { "cmd": "close_project", project: number, } | { "cmd": "recent_projects" } | { "cmd": "load_state", project: number, key: string, } | { "cmd": "save_state", project: number, key: string, value: unknown, } | { "cmd": "load_setting", key: string, } | { "cmd": "save_setting", key: string, value: unknown, } | { "cmd": "account" } | { "cmd": "begin_sign_in" } | { "cmd": "finish_sign_in", answer: string, } | { "cmd": "sign_out" } | { "cmd": "credits" } | { "cmd": "list_folder", project: number, path: string, } | { "cmd": "read_file", project: number, path: string, } | { "cmd": "write_file", project: number, path: string, text: string, stamp: string, } | { "cmd": "create_entry", project: number, path: string, kind: EntryKind, } | { "cmd": "rename_entry", project: number, from: string, to: string, } | { "cmd": "delete_entry", project: number, path: string, } | { "cmd": "find_files", project: number, query: string, } | { "cmd": "named_files", project: number, paths: Array<string>, } | { "cmd": "git_start", project: number, } | { "cmd": "git_stage", project: number, paths: Array<string> | null, } | { "cmd": "git_unstage", project: number, paths: Array<string> | null, } | { "cmd": "git_discard", project: number, path: string, } | { "cmd": "git_commit", project: number, message: string, } | { "cmd": "save_git_author", author: GitAuthor, } | { "cmd": "git_last", project: number, path: string, } | { "cmd": "run_project", project: number, } | { "cmd": "restart_project", project: number, } | { "cmd": "stop_project", project: number, } | { "cmd": "resize_terminal", id: number, cols: number, rows: number, } | { "cmd": "ack_terminal", id: number, bytes: number, } | { "cmd": "write", id: number, data: Array<string>, };
 
-export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, load_setting: unknown, save_setting: null, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, find_files: Array<string>, named_files: Array<string | null>, git_start: null, git_stage: null, git_unstage: null, git_discard: null, git_commit: null, save_git_author: null, git_last: string, run_project: null, restart_project: null, stop_project: null, resize_terminal: null, ack_terminal: null, write: null, };
+export type Commands = { app_info: AppInfo, open_project: Project, close_project: null, recent_projects: Array<RecentProject>, load_state: unknown, save_state: null, load_setting: unknown, save_setting: null, account: Account, begin_sign_in: string, finish_sign_in: Account, sign_out: null, credits: number, list_folder: Array<Entry>, read_file: FileText, write_file: string, create_entry: null, rename_entry: null, delete_entry: null, find_files: Array<string>, named_files: Array<string | null>, git_start: null, git_stage: null, git_unstage: null, git_discard: null, git_commit: null, save_git_author: null, git_last: string, run_project: null, restart_project: null, stop_project: null, resize_terminal: null, ack_terminal: null, write: null, };
 
-export type Stream = { "stream": "tick" } | { "stream": "files", project: number, } | { "stream": "git", project: number, } | { "stream": "terminal", project: number, cols: number, rows: number, } | { "stream": "run", project: number, } | { "stream": "run_log", project: number, } | { "stream": "search", project: number, query: SearchQuery, };
+export type Stream = { "stream": "tick" } | { "stream": "files", project: number, } | { "stream": "git", project: number, } | { "stream": "terminal", project: number, cols: number, rows: number, } | { "stream": "account" } | { "stream": "run", project: number, } | { "stream": "run_log", project: number, } | { "stream": "search", project: number, query: SearchQuery, };
 
-export type Streams = { tick: Tick, files: FilesChanged, git: GitState, terminal: ArrayBuffer, run: RunState, run_log: RunLog, search: SearchResults, };
+export type Streams = { tick: Tick, files: FilesChanged, git: GitState, terminal: ArrayBuffer, account: AccountNews, run: RunState, run_log: RunLog, search: SearchResults, };
 
 export const PROTOCOL_VERSION = 1;
 
@@ -18,7 +18,7 @@ export type ErrorInfo = { code: ErrorCode,
  */
 message: string, };
 
-export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "bad_pattern" | "cannot_run" | "no_author" | "git" | "internal";
+export type ErrorCode = "bad_request" | "stream_gone" | "project_gone" | "not_found" | "already_exists" | "outside_project" | "conflict" | "not_text" | "too_large" | "bad_pattern" | "cannot_run" | "signed_out" | "cloud" | "no_author" | "git" | "internal";
 
 export type Project = { id: number, name: string, 
 /**
@@ -89,6 +89,14 @@ text: string,
  * Start and end of each match in `text`.
  */
 marks: Array<[number, number]>, };
+
+export type Account = { "state": "signed_out" } | { "state": "signed_in", email: string, };
+
+export type AccountNews = { account: Account, 
+/**
+ * Why signing in from the browser did not work, if that is the news.
+ */
+problem: string | null, };
 
 export type RunState = { "state": "idle" } | { "state": "starting" } | { "state": "running", address: string, } | { "state": "stopped" } | { "state": "failed", message: string, };
 

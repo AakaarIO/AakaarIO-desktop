@@ -19,9 +19,11 @@ lab = [
 
 [dependencies]
 aakaar-protocol.workspace = true
+base64 = "=0.23.1"
 directories = "=6.0.0"
 dunce = "=1.0.5"
 # libgit2 is built in. Without its network features: they would bring in OpenSSL.
+getrandom = "=0.4.4"
 git2 = { version = "=0.22.0", default-features = false, features = ["vendored-libgit2"] }
 grep-matcher = "=0.1.10"
 grep-regex = "=0.1.15"
@@ -33,7 +35,9 @@ http-body-util = { version = "=0.1.5", optional = true }
 hyper = { version = "=1.13.1", features = ["client", "http1", "server"], optional = true }
 hyper-util = { version = "=0.1.22", features = ["tokio"], optional = true }
 portable-pty = "=0.9.0"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "system-proxy"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
+sha2 = "=0.11.3"
 serde_json = "=1.0.157"
 tempfile = "=3.27.0"
 thiserror = "=2.0.24"
@@ -46,6 +50,13 @@ rustix = { version = "=1.1.7", features = ["process"] }
 # Job objects behind a safe interface. MIT or Apache-2.0.
 [target.'cfg(windows)'.dependencies]
 win32job = "=2.1.0"
+# The Windows Credential Manager. MIT or Apache-2.0.
+keyring = "=4.2.0"
+# TLS from Windows itself, with the certificates it trusts. MIT or Apache-2.0.
+reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 futures-util = "=0.3.34"

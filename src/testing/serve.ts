@@ -23,7 +23,7 @@ function forWindows(home: string) {
   const programs = join(home, "programs");
   const system = join(process.env.SystemRoot!, "System32");
   mkdirSync(join(home, "config/git"), { recursive: true });
-  mkdirSync(programs);
+  mkdirSync(programs, { recursive: true });
   // The first `pwsh.exe` is the shell. This one is `cmd`, which has no profile and no history.
   copyFileSync(join(system, "cmd.exe"), join(programs, "pwsh.exe"));
   // Git for Windows has settings for the whole computer. These come before them.
@@ -75,6 +75,8 @@ export class Core {
   readonly data = join(this.home, "data");
   readonly root = join(this.home, "shop");
   url = "";
+  /** Stands in for aakaario.com. Without one, nothing answers: tests never use the real one. */
+  server = "http://127.0.0.1:9";
   private serve?: ChildProcess;
 
   async start() {
@@ -84,6 +86,7 @@ export class Core {
         HOME: this.home,
         XDG_DATA_HOME: join(this.home, "share"),
         AAKAAR_DATA_DIR: this.data,
+        AAKAAR_API_URL: this.server,
         SHELL: "/bin/sh",
         ...(onWindows ? forWindows(this.home) : {}),
       },
@@ -149,6 +152,9 @@ export class Core {
 /** Opens a folder the way a person does in a browser: by typing its path. */
 export async function openProject(page: Page, root: string) {
   await expect(page.getByTestId("version")).toBeVisible(); // The page has started.
+  // Nobody is signed in. The start screen with the recent projects comes after this choice.
+  const local = page.getByRole("button", { name: "Work on this computer without signing in" });
+  if (await local.isVisible()) await local.click();
   await page.keyboard.press("Control+O");
   await page.getByLabel("Path of the folder").fill(root);
   await page.keyboard.press("Enter");

@@ -1,3 +1,4 @@
+import * as account from "./account/actions";
 import { type Action, run } from "./action";
 import * as editor from "./editor/actions";
 import * as files from "./files/actions";
@@ -17,6 +18,7 @@ export const actions: Action[] = [
   ...Object.values(terminal),
   ...Object.values(running),
   ...Object.values(git),
+  ...Object.values(account),
   ...Object.values(window),
 ];
 

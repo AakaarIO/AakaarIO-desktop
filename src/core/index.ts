@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type { CoreClient } from "./client";
-import { beforeCloseInApp, pickInApp, tauriClient } from "./tauri";
+import { beforeCloseInApp, openInApp, pickInApp, tauriClient, type WebPage } from "./tauri";
 import { wsClient } from "./ws";
 
 /** In the app: Tauri. In a browser during development: the address `aakaar serve` prints. */
@@ -16,6 +16,17 @@ export const core = connect();
 
 /** The system's folder dialog. A browser has none that gives a path. */
 export const pickFolder = isTauri() ? pickInApp : undefined;
+
+/** Opens a page of aakaario.com outside the app. */
+export const openWebsite = isTauri()
+  ? openInApp
+  : async (page: WebPage) => {
+      const address =
+        page === "connect"
+          ? await core.call({ cmd: "begin_sign_in" })
+          : `https://aakaario.com/${page}`;
+      window.open(address, "_blank", "noopener");
+    };
 
 /** Names the work to finish before the window closes. A browser does not wait for any. */
 export const beforeClose = isTauri() ? beforeCloseInApp : undefined;
