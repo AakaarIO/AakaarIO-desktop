@@ -419,7 +419,7 @@ New or changed in API-Server, in the website repo. Everything else is reused as 
 
 | Area | Endpoint | Notes |
 |---|---|---|
-| Desktop sign-in | `GET /auth/desktop/authorize`, `POST /auth/desktop/token`, `POST /auth/desktop/revoke` | OAuth authorization code + PKCE with a loopback redirect. The browser handles password, Google and 2FA. Short access token, rotating refresh token bound to a device row. Devices listed in Settings; "log out everywhere" covers them |
+| Desktop sign-in | `/desktop/connect` (page), `POST /api/v1/app/user/auth/desktop/authorize`, `POST /api/v1/app/user/auth/desktop/token` | The browser handles password, Google and 2FA; the app never sees them. Details below the table. Not built yet: the app side was only run against a stand-in |
 | Model gateway | `/api/v1/gateway/<vendor>/…`, `GET /api/v1/gateway/models` | Section 7 and [AI layer](AI-LAYER.md) section 6 |
 | Credits | Existing ACE routes | Balance, estimate, receipts |
 | Projects | Link a local project id to a cloud project | Needed for deploys, maintenance, catalog |
@@ -427,6 +427,26 @@ New or changed in API-Server, in the website repo. Everything else is reused as 
 | Deploy, maintenance | Existing `sitehost` and `maintenance` routes | Prebuilt-bundle upload later |
 | Events | Opt-in upload of consented `interaction_events` | After beta |
 | Client version | `X-Aakaar-Client: desktop/<version>`; `426` below the minimum | Desktop clients update slowly; the API must stay compatible with the last N versions |
+
+**Desktop sign-in, as the app expects it** (the app side is in `crates/core/src/cloud.rs`):
+
+1. The app opens `https://aakaario.com/desktop/connect?challenge=<C>&state=<S>` in the person's
+   browser. `C` is the base64url SHA-256, without padding, of a verifier only the app has (PKCE,
+   S256). `S` is 22 characters that come back unchanged.
+2. The page needs a signed-in user; otherwise it goes through `/login?next=…` and comes back. It
+   shows which account will be connected and asks "Connect this computer?".
+3. On yes it calls `POST /api/v1/app/user/auth/desktop/authorize` with the Bearer token and
+   `{ "challenge": C }`. The answer is `{ "code": … }`: 16 to 200 characters of `A-Z a-z 0-9 - _`,
+   for one use, valid for a few minutes, stored with `C` and the user.
+4. The page goes to `aakaario://connect?code=<code>&state=<S>`, which makes the browser ask
+   "Open AakaarIO?". It also shows the code with a copy button, for when the app did not open.
+5. The app calls `POST /api/v1/app/user/auth/desktop/token` with `{ "code", "verifier" }`, without
+   a token. If the code is unused, not expired and SHA-256 of the verifier is its `C`, the answer is
+   `200 { "token", "email" }`, with a token like the one sign-in gives today. Otherwise `400`. Both
+   routes need a rate limit, like sign-in.
+
+Later, and not needed for the first version: a refresh token bound to a device row, devices
+listed in Settings, and `POST …/auth/desktop/revoke`.
 
 Gateway and desktop auth are separate, API-Server-only work and can be built in parallel
 with the Rust core (Track C in the roadmap).

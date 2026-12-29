@@ -185,12 +185,42 @@ impl Cloud {
         Ok(())
     }
 
-    /// What the person can spend. Signs out if the server no longer accepts the session.
+    /// What the person can spend.
     pub async fn credits(&self) -> Result<f64, Error> {
+        let request = self.client().get(self.url("credits/wallet"));
+        let (status, answer) = self.ask(request).await?;
+        match answer["available"].as_f64() {
+            Some(credits) if status.is_success() => Ok(credits),
+            _ => Err(failed(status)),
+        }
+    }
+
+    /// The Blueprint agent's plan for what the person described: pages, data, API and database,
+    /// as the server gives it. Costs credits.
+    pub async fn blueprint(&self, description: &str) -> Result<Value, Error> {
+        let request = self.client().post(self.url("blueprint/generate"));
+        let request = request.json(&json!({ "description": description }));
+        // A model writes the answer, which takes a while.
+        let (status, mut answer) = self.ask(request.timeout(Duration::from_secs(240))).await?;
+        if status.is_success() && answer["blueprint"].is_object() {
+            return Ok(answer["blueprint"].take());
+        }
+        let mut said = ["message", "detail", "error"].iter();
+        let said = said
+            .find_map(|key| answer[*key].as_str())
+            .or_else(|| answer["error"]["message"].as_str());
+        Err(match (status.as_u16(), said) {
+            (429, _) => Error::Cloud("Too many AI requests. Wait a minute and try again.".into()),
+            (402 | 403 | 409 | 422 | 503, Some(said)) => Error::Cloud(said.into()),
+            _ => failed(status),
+        })
+    }
+
+    /// Asks as the person who is signed in. Signs out if the server no longer accepts the session.
+    async fn ask(&self, request: RequestBuilder) -> Result<(StatusCode, Value), Error> {
         let Some(Session { token, .. }) = self.session()? else {
             return Err(Error::SignedOut);
         };
-        let request = self.client().get(self.url("credits/wallet"));
         let response = send(request.bearer_auth(&token)).await?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
@@ -200,11 +230,7 @@ impl Cloud {
             }
             return Err(Error::SignedOut);
         }
-        let answer: Value = response.json().await.unwrap_or_default();
-        match answer["available"].as_f64() {
-            Some(credits) if status.is_success() => Ok(credits),
-            _ => Err(failed(status)),
-        }
+        Ok((status, response.json().await.unwrap_or_default()))
     }
 
     fn session(&self) -> Result<Option<Session>, Error> {
@@ -473,6 +499,50 @@ mod tests {
         assert_ne!(cloud.account().unwrap(), Account::SignedOut);
         assert!(matches!(cloud.credits().await, Err(Error::SignedOut)));
         assert_eq!(cloud.account().unwrap(), Account::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn asks_for_a_blueprint_and_says_why_there_is_none() {
+        let (cloud, asked) = server(vec![
+            (200, SIGNED_IN),
+            (
+                200,
+                r#"{"blueprint":{"blueprint_id":"b1","pages":[]},"metadata":{}}"#,
+            ),
+            (
+                402,
+                r#"{"code":"NO_CREDITS","message":"You are out of credits."}"#,
+            ),
+            (
+                500,
+                r#"{"error":"Unexpected error","detail":"a secret path"}"#,
+            ),
+            (200, r#"{"metadata":{}}"#),
+            (429, "{}"),
+        ])
+        .await;
+        assert!(matches!(
+            cloud.blueprint("a shop").await,
+            Err(Error::SignedOut)
+        ));
+        cloud.begin().unwrap();
+        cloud.finish(CODE).await.unwrap();
+        assert_eq!(
+            cloud.blueprint("a shop").await.unwrap()["blueprint_id"],
+            "b1"
+        );
+        let said = |error: Result<Value, Error>| error.unwrap_err().to_string();
+        assert_eq!(
+            said(cloud.blueprint("a shop").await),
+            "You are out of credits."
+        );
+        // What went wrong inside the server is not for the person.
+        assert!(!said(cloud.blueprint("a shop").await).contains("secret"));
+        assert!(said(cloud.blueprint("a shop").await).contains("200"));
+        assert!(said(cloud.blueprint("a shop").await).contains("Too many AI requests"));
+        let asked = asked.await.unwrap();
+        assert!(asked[1].starts_with("POST /api/v1/app/blueprint/generate "));
+        assert!(asked[1].contains("Bearer T1") && asked[1].contains(r#"{"description":"a shop"}"#));
     }
 
     #[tokio::test]

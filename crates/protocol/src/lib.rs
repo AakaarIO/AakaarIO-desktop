@@ -63,6 +63,11 @@ pub enum Request {
     SignOut,
     /// What the person can spend, from the server. Fails with `signed_out` if the session ended.
     Credits,
+    /// The Blueprint agent's plan for what the person described, as the server gives it. Costs
+    /// credits. Fails with `signed_out`, or with `cloud` and the reason.
+    Blueprint {
+        description: String,
+    },
     /// Paths in a project are relative to its folder, with `/` between names. One level.
     ListFolder {
         project: u32,
@@ -198,6 +203,8 @@ pub struct Commands {
     pub finish_sign_in: Account,
     pub sign_out: (),
     pub credits: f64,
+    #[ts(type = "unknown")]
+    pub blueprint: serde_json::Value,
     pub list_folder: Vec<Entry>,
     pub read_file: FileText,
     pub write_file: String,
