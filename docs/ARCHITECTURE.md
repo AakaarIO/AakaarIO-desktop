@@ -419,7 +419,7 @@ New or changed in API-Server, in the website repo. Everything else is reused as 
 
 | Area | Endpoint | Notes |
 |---|---|---|
-| Desktop sign-in | `/desktop/connect` (page), `POST /api/v1/app/user/auth/desktop/authorize`, `POST /api/v1/app/user/auth/desktop/token` | The browser handles password, Google and 2FA; the app never sees them. Details below the table. Not built yet: the app side was only run against a stand-in |
+| Desktop sign-in | `/desktop/connect` (page), `POST /api/v1/app/user/auth/desktop/authorize`, `POST /api/v1/app/user/auth/desktop/token` | The browser handles password, Google and 2FA; the app never sees them. Details below the table. Written on the website branch `desktop-sign-in`, which is not merged or live |
 | Model gateway | `/api/v1/gateway/<vendor>/…`, `GET /api/v1/gateway/models` | Section 7 and [AI layer](AI-LAYER.md) section 6 |
 | Credits | Existing ACE routes | Balance, estimate, receipts |
 | Projects | Link a local project id to a cloud project | Needed for deploys, maintenance, catalog |
@@ -436,13 +436,15 @@ New or changed in API-Server, in the website repo. Everything else is reused as 
 2. The page needs a signed-in user; otherwise it goes through `/login?next=…` and comes back. It
    shows which account will be connected and asks "Connect this computer?".
 3. On yes it calls `POST /api/v1/app/user/auth/desktop/authorize` with the Bearer token and
-   `{ "challenge": C }`. The answer is `{ "code": … }`: 16 to 200 characters of `A-Z a-z 0-9 - _`,
-   for one use, valid for a few minutes, stored with `C` and the user.
+   `{ "challenge": C }`. The answer is `{ "code": … }`: 16 to 1000 characters of
+   `A-Z a-z 0-9 - _ .`, valid for two minutes and bound to `C` and the user. It is a signed
+   token, so nothing is stored; it can be used again within its two minutes, but only by the
+   app that has the verifier.
 4. The page goes to `aakaario://connect?code=<code>&state=<S>`, which makes the browser ask
    "Open AakaarIO?". It also shows the code with a copy button, for when the app did not open.
 5. The app calls `POST /api/v1/app/user/auth/desktop/token` with `{ "code", "verifier" }`, without
-   a token. If the code is unused, not expired and SHA-256 of the verifier is its `C`, the answer is
-   `200 { "token", "email" }`, with a token like the one sign-in gives today. Otherwise `400`. Both
+   a token. If the code is not expired and SHA-256 of the verifier is its `C`, the answer is
+   `200 { "token", "email" }`, with a token like the one sign-in gives today. Otherwise `400` or `422`. Both
    routes need a rate limit, like sign-in.
 
 Later, and not needed for the first version: a refresh token bound to a device row, devices

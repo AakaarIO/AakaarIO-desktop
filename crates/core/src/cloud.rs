@@ -149,8 +149,9 @@ impl Cloud {
             }
             None => answer,
         };
-        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        if !(16..=200).contains(&code.len()) || !code.chars().all(plain) {
+        // The letters of a signed token.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        if !(16..=1000).contains(&code.len()) || !code.chars().all(plain) {
             return Err(Error::Cloud(
                 "That does not look like a code from the website.".into(),
             ));
@@ -281,7 +282,7 @@ fn failed(status: StatusCode) -> Error {
 
 fn refused(status: StatusCode) -> Error {
     match status.as_u16() {
-        400 | 401 | 404 | 410 => {
+        400 | 401 | 404 | 410 | 422 => {
             Error::Cloud("That code is not valid any more. Please start again.".into())
         }
         429 => Error::Cloud("Too many attempts — please wait a minute and try again.".into()),
