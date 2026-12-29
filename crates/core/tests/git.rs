@@ -32,6 +32,12 @@ fn alone(test: &str) -> Option<PathBuf> {
                 process.env_remove(name);
             }
         }
+        if cfg!(windows) {
+            // Git for Windows has settings for the whole computer. These come before them.
+            let settings = "[core]\nautocrlf = false\n[init]\ndefaultBranch = main\n";
+            fs::create_dir_all(home.join("config/git")).unwrap();
+            fs::write(home.join("config/git/config"), settings).unwrap();
+        }
         process
             .env("PATH", home.join("no-programs"))
             .env("XDG_CONFIG_HOME", home.join("config"))
@@ -269,6 +275,11 @@ async fn commits_what_is_staged_and_nothing_else() {
         return;
     };
     let mut shop = Shop::with_commit(&home, &[("a.ts", "one\n"), ("b.ts", "one\n")]).await;
+    if cfg!(windows) {
+        // Git for Windows compares times by the second. It would take the new `b.ts`, which is as
+        // long as the old one, for the same file.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
     shop.write(&[("a.ts", "two\n"), ("b.ts", "two\n")]);
     shop.stage(json!(["a.ts"])).await;
     shop.write(&[("a.ts", "three\n")]);
@@ -324,7 +335,7 @@ async fn a_discarded_file_is_as_before_and_the_new_text_in_the_trash() {
         ("old/gone.ts", "gone\n"),
     ];
     let mut shop = Shop::with_commit(&home, &files).await;
-    let trash = home.join("share/Trash/files");
+    let trashed = |file: PathBuf| fs::read_to_string(common::in_trash(&home, &file).unwrap());
     shop.write(&[("[id].ts", "two\n"), ("d.ts", "two\n"), ("new.ts", "new\n")]);
     fs::remove_dir_all(shop.root.join("old")).unwrap();
     shop.discard("[id].ts").await.unwrap();
@@ -333,11 +344,11 @@ async fn a_discarded_file_is_as_before_and_the_new_text_in_the_trash() {
     assert_eq!(shop.read("[id].ts"), "one\n");
     assert_eq!(shop.read("old/gone.ts"), "gone\n");
     assert_eq!(shop.read("d.ts"), "two\n", "only the one named");
-    assert_eq!(fs::read_to_string(trash.join("[id].ts")).unwrap(), "two\n");
+    assert_eq!(trashed(shop.root.join("[id].ts")).unwrap(), "two\n");
 
     shop.discard("new.ts").await.unwrap();
     assert!(!shop.root.join("new.ts").exists());
-    assert_eq!(fs::read_to_string(trash.join("new.ts")).unwrap(), "new\n");
+    assert_eq!(trashed(shop.root.join("new.ts")).unwrap(), "new\n");
 
     // Back to what was staged.
     shop.stage(json!(["d.ts"])).await;
@@ -498,7 +509,7 @@ async fn a_part_of_a_repository_says_where_that_is() {
     };
     let stream = json!({ "stream": "git", "project": web });
     let _stream = shop.core.open(stream, send).await.unwrap();
-    let folder = shop.root.display().to_string();
+    let folder = dunce::simplified(&shop.root).display().to_string();
     let state = timeout(Duration::from_secs(5), states.recv()).await;
     assert_eq!(
         state.unwrap().unwrap(),

@@ -58,6 +58,45 @@ jobs:
       - name: Build
         run: npm run build
 
+  windows:
+    name: windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: UI tests
+        run: npm test
+      - name: Browser
+        run: npx playwright install --only-shell chromium
+      - name: Browser test
+        run: npm run e2e
+      - name: Installer
+        run: npx tauri build -- --locked
+      - name: Size of the installer
+        shell: pwsh
+        run: |
+          $installer = Get-Item target/release/bundle/nsis/*-setup.exe
+          "$($installer.Name): $([math]::Round($installer.Length / 1MB, 1)) MB"
+          if ($installer.Length -gt 30e6) { throw "The budget is 30 MB" }
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-installer
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
   # The real UI in a browser, against the real core.
   e2e:
     name: e2e

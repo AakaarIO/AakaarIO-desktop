@@ -38,6 +38,8 @@ impl Sandbox {
                 let pty = native_pty_system().openpty(size).map_err(other)?;
                 let child = pty.slave.spawn_command(command).map_err(other)?;
                 Ok(SandboxedProcess {
+                    #[cfg(windows)]
+                    job: job_of(&*child)?,
                     reader: Some(pty.master.try_clone_reader().map_err(other)?),
                     writer: Some(pty.master.take_writer().map_err(other)?),
                     pty: Some(pty.master),
@@ -58,9 +60,13 @@ impl Sandbox {
                 #[cfg(unix)]
                 std::os::unix::process::CommandExt::process_group(&mut plain, 0);
                 let mut child = plain.spawn()?;
+                #[cfg(windows)]
+                let job = job_of(&child)?;
                 let stdin = child.stdin.take().ok_or_else(|| other("no stdin"))?;
                 let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
                 Ok(SandboxedProcess {
+                    #[cfg(windows)]
+                    job,
                     reader: Some(Box::new(stdout)),
                     writer: Some(Box::new(stdin)),
                     pty: None,
@@ -79,6 +85,7 @@ fn other(error: impl std::fmt::Display) -> io::Error {
 static ENDING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 /// What gets the hang-up signal has this long to end by itself.
+#[cfg(target_os = "linux")]
 const GRACE: Duration = Duration::from_millis(300);
 
 /// Waits until every process that was dropped is gone, but not for longer than `limit`.
@@ -88,8 +95,30 @@ pub fn wait_until_ended(limit: Duration) {
     let _ = changed.wait_timeout_while(count, limit, |count| *count > 0);
 }
 
-/// Dropping this ends the process and everything else in its session or group.
+/// A job that holds the process and everything it starts from now on. Windows ends them all when
+/// the last handle to the job is closed, so also when this app crashes.
+#[cfg(windows)]
+fn job_of(child: &dyn Child) -> io::Result<win32job::Job> {
+    let start = || {
+        let mut limits = win32job::ExtendedLimitInfo::new();
+        limits.limit_kill_on_job_close();
+        let job = win32job::Job::create_with_limit_info(&limits).map_err(other)?;
+        let handle = child.as_raw_handle();
+        let handle = handle.ok_or_else(|| other("the process has no handle"))?;
+        job.assign_process(handle as isize).map_err(other)?;
+        Ok(job)
+    };
+    // Without its job nothing would end what it starts, so it may not go on.
+    start().inspect_err(|_| drop(child.clone_killer().kill()))
+}
+
+/// Dropping this ends the process and everything else in its session, group or job.
 pub struct SandboxedProcess {
+    // The first field, so that it is dropped before `pty`: closing a pseudo-terminal can wait for
+    // the programs in it.
+    #[cfg(windows)]
+    #[cfg_attr(not(test), expect(dead_code, reason = "it only has to be held"))]
+    job: win32job::Job,
     pub reader: Option<Box<dyn Read + Send>>,
     pub writer: Option<Box<dyn Write + Send>>,
     pub pty: Option<Box<dyn MasterPty + Send>>,
@@ -97,9 +126,27 @@ pub struct SandboxedProcess {
 }
 
 impl SandboxedProcess {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn id(&self) -> Option<u32> {
         self.child.as_ref().and_then(|child| child.process_id())
+    }
+
+    /// It and everything it started that is still there.
+    #[cfg(all(test, windows))]
+    pub fn family(&self) -> Vec<usize> {
+        self.job.query_process_id_list().unwrap()
+    }
+
+    /// Runs `then` once the process has ended by itself or was ended. On Windows the reader of a
+    /// pseudo-terminal does not notice that.
+    #[cfg(windows)]
+    pub fn when_ended(&mut self, then: impl FnOnce() + Send + 'static) {
+        if let Some(mut child) = self.child.take() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+                then();
+            });
+        }
     }
 }
 

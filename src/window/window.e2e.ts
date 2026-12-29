@@ -51,7 +51,7 @@ test("opens a project, creates, renames and deletes without a mouse", async ({ p
   await page.keyboard.press("Delete");
   await expect(row("panel.tsx")).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("trash");
-  expect(existsSync(join(core.home, "share/Trash/files/panel.tsx"))).toBe(true);
+  expect(core.inTrash("panel.tsx")).not.toBeNull();
 });
 
 test("the menu of a file works with the mouse and the keyboard", async ({ page, core }) => {

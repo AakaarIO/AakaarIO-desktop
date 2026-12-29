@@ -86,6 +86,13 @@ mod tests {
         let core = Core::at(dir.path()).unwrap();
         let (reader, writer) = pipe().unwrap();
         let input = core.inputs.open(7, Box::new(writer), String::into_bytes);
+        // Read from the start: on Windows a pipe holds less than all of it.
+        let lines = std::thread::spawn(move || -> Vec<String> {
+            BufReader::new(reader)
+                .lines()
+                .map_while(Result::ok)
+                .collect()
+        });
 
         let calls = (0..2000).map(|n| Box::pin(core.call(write(7, format!("{n}\n")))));
         let calls: Vec<_> = calls.collect();
@@ -101,8 +108,7 @@ mod tests {
             call.await.unwrap();
         }
         drop(input);
-        let lines = BufReader::new(reader).lines();
-        let lines: Vec<String> = lines.map_while(Result::ok).collect();
+        let lines = lines.join().unwrap();
         let expected: Vec<String> = (0..2000).map(|n| n.to_string()).collect();
         assert_eq!(lines, expected);
 

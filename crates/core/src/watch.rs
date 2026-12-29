@@ -126,6 +126,7 @@ impl Work {
         let mut changed = BTreeSet::new();
         for event in events {
             match event {
+                Ok(event) if only_says_that_a_folder_has_new_contents(&event) => {}
                 Ok(event) => {
                     everything |= event.need_rescan();
                     changed.extend(event.paths);
@@ -268,6 +269,16 @@ pub fn system_watcher(
         .with_event_kinds(wanted)
         .with_follow_symlinks(false);
     RecommendedWatcher::new(on_event, config).map_err(io::Error::other)
+}
+
+/// Windows reports a folder as modified for every change in it, also in an ignored one. What
+/// changed there has an event of its own, and so has a folder that is new, renamed or gone.
+fn only_says_that_a_folder_has_new_contents(event: &notify::Event) -> bool {
+    use notify::event::{EventKind, ModifyKind};
+    cfg!(windows)
+        && event.kind == EventKind::Modify(ModifyKind::Any)
+        && !event.need_rescan()
+        && event.paths.iter().all(|path| is_folder(path))
 }
 
 type Visit<'a> = &'a mut dyn FnMut(&Path, FileType);

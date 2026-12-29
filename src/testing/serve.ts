@@ -1,17 +1,64 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, parse } from "node:path";
 import { createInterface } from "node:readline";
 import { test as base, expect, type Page } from "@playwright/test";
+
+export const onWindows = process.platform === "win32";
+
+/** What only Windows needs, to keep the person's own settings, history and shell out of it. */
+function forWindows(home: string) {
+  const programs = join(home, "programs");
+  const system = join(process.env.SystemRoot!, "System32");
+  mkdirSync(join(home, "config/git"), { recursive: true });
+  mkdirSync(programs);
+  // The first `pwsh.exe` is the shell. This one is `cmd`, which has no profile and no history.
+  copyFileSync(join(system, "cmd.exe"), join(programs, "pwsh.exe"));
+  // Git for Windows has settings for the whole computer. These come before them.
+  const settings = "[core]\nautocrlf = false\n[init]\ndefaultBranch = main\n";
+  writeFileSync(join(home, "config/git/config"), settings);
+  return {
+    PATH: [programs, system, join(system, "WindowsPowerShell/v1.0")].join(delimiter),
+    PROMPT: "$$",
+    USERPROFILE: home,
+    HOMEDRIVE: home.slice(0, 2),
+    HOMEPATH: home.slice(2),
+    XDG_CONFIG_HOME: join(home, "config"),
+  };
+}
+
+/** The files in the Recycle Bin that were deleted from this folder: where each was and is. */
+function recycled(home: string) {
+  const bin = join(parse(home).root, "$Recycle.Bin");
+  const found: { from: string; about: string; now: string }[] = [];
+  for (const user of readdirSync(bin)) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(join(bin, user));
+    } catch {
+      continue; // Another person's.
+    }
+    for (const name of names.filter((name) => name.startsWith("$I"))) {
+      const about = join(bin, user, name);
+      // After 28 bytes comes the path, which ends with a zero.
+      const from = readFileSync(about).subarray(28).toString("utf16le").split("\0")[0]!;
+      const now = join(bin, user, name.replace("$I", "$R"));
+      if (from.startsWith(join(home, "/"))) found.push({ from, about, now });
+    }
+  }
+  return found;
+}
 
 /** A folder with a project in it, and the real core, which knows no other home than that. */
 export class Core {
@@ -29,6 +76,7 @@ export class Core {
         XDG_DATA_HOME: join(this.home, "share"),
         AAKAAR_DATA_DIR: this.data,
         SHELL: "/bin/sh",
+        ...(onWindows ? forWindows(this.home) : {}),
       },
       stdio: ["ignore", "pipe", "inherit"],
     });
@@ -48,7 +96,31 @@ export class Core {
   /** Whether the process runs whose number is in a file of the project. */
   isRunning(file: string) {
     const path = join(this.root, file);
-    return existsSync(path) && existsSync(`/proc/${readFileSync(path, "utf8").trim() || "none"}`);
+    const id = existsSync(path) && readFileSync(path, "utf8").trim();
+    if (!id) return false;
+    if (!onWindows) return existsSync(`/proc/${id}`);
+    try {
+      return process.kill(Number(id), 0);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The text of a file in the trash, or null if there is none with this name. */
+  inTrash(name: string) {
+    const path = onWindows
+      ? recycled(this.home).find(({ from }) => basename(from) === name)?.now
+      : join(this.home, "share/Trash/files", name);
+    return path && existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
+  /** Windows has one Recycle Bin for everything. This takes out what the test put in. */
+  emptyTrash() {
+    if (!onWindows) return;
+    for (const { about, now } of recycled(this.home)) {
+      rmSync(now, { recursive: true, force: true });
+      rmSync(about, { force: true });
+    }
   }
 
   /** Writes files into the project, as another program would. */
@@ -90,6 +162,7 @@ export const test = base.extend<{ core: Core }>({
     await core.start();
     await use(core);
     core.stop();
+    core.emptyTrash();
     // A shell writes its history when it ends, which can be right now. Then it is tried again.
     rmSync(core.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   },

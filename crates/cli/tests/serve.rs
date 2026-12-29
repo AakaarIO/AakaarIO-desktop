@@ -26,7 +26,15 @@ impl Drop for Server {
 
 fn serve() -> Server {
     let dir = tempfile::tempdir().unwrap();
-    let mut process = Command::new(env!("CARGO_BIN_EXE_aakaar"))
+    let mut process = Command::new(env!("CARGO_BIN_EXE_aakaar"));
+    #[cfg(windows)]
+    {
+        // The first `pwsh.exe` is the shell. This one is `cmd`: no profile and no history.
+        let cmd = std::env::var_os("ComSpec").unwrap();
+        std::fs::copy(cmd, dir.path().join("pwsh.exe")).unwrap();
+        process.env("PATH", dir.path());
+    }
+    let mut process = process
         .args(["serve", "--port", "0"])
         .env("AAKAAR_DATA_DIR", dir.path())
         // Never the person's own shell or home folder.
@@ -172,7 +180,6 @@ async fn a_stream_that_cannot_start_is_refused_with_the_reason() {
     assert_eq!(reply["error"]["message"], "AAKAAR_LAB_LSP is not set");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn two_thousand_writes_arrive_in_order() {
     let server = serve();
@@ -199,13 +206,30 @@ async fn two_thousand_writes_arrive_in_order() {
         let request = json!({ "cmd": "write", "id": id, "data": [data] });
         json!({ "type": "call", "id": 2, "request": request })
     };
+    let mut seen = String::new();
+    if cfg!(windows) {
+        // The echo cannot be turned off there, so the program itself looks at what arrives.
+        let script = "$a = @(); 'rea' + 'dy'; while (($l = [Console]::ReadLine()) -ne 'end') \
+                      { $a += $l }; 'in order: ' + (($a -join ' ') -eq ((0..1999) -join ' '))";
+        let windows = std::env::var("SystemRoot").unwrap();
+        let powershell = format!(r"{windows}\System32\WindowsPowerShell\v1.0\powershell.exe");
+        // First the answer to where the cursor is, which Windows waits for.
+        let start = format!("\x1b[1;1R{powershell} -NoProfile -Command \"{script}\"\r");
+        send(&mut socket, write(start)).await;
+        read_until(&mut socket, &mut seen, "ready").await;
+        for n in 0..2000 {
+            send(&mut socket, write(format!("{n}\r"))).await;
+        }
+        send(&mut socket, write("end\r".into())).await;
+        read_until(&mut socket, &mut seen, "in order: True").await;
+        return;
+    }
     // The terminal's own echo is off, so what comes back went through `cat`.
     send(
         &mut socket,
         write("stty -echo -icanon; echo ready; cat\n".into()),
     )
     .await;
-    let mut seen = String::new();
     read_until(&mut socket, &mut seen, "ready\r\n").await;
 
     for n in 0..2000 {
@@ -219,7 +243,6 @@ async fn two_thousand_writes_arrive_in_order() {
     assert_eq!(arrived, expected);
 }
 
-#[cfg(unix)]
 async fn read_until(socket: &mut Socket, seen: &mut String, text: &str) {
     while !seen.contains(text) {
         if let Message::Binary(bytes) = next(socket).await {

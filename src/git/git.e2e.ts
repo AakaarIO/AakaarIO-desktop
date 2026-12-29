@@ -106,7 +106,6 @@ test("discards the changes in a file after a question", async ({ page, core }) =
   await page.keyboard.press("Delete");
   await page.getByRole("button", { name: "Move to the trash" }).click();
   await expect(page.getByText("Nothing has changed since the last commit.")).toBeVisible();
-  const trash = join(core.home, "share/Trash/files");
-  expect(readFileSync(join(trash, "app.ts"), "utf8")).toBe("changed\n");
-  expect(readFileSync(join(trash, "new.ts"), "utf8")).toBe("new\n");
+  expect(core.inTrash("app.ts")).toBe("changed\n");
+  expect(core.inTrash("new.ts")).toBe("new\n");
 });

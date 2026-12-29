@@ -56,3 +56,11 @@ test("closing the panel ends the search, an empty field clears it", async () => 
   expect(useSearch.getState()).toMatchObject({ problem: null, status: "idle", files: [] });
   expect(started.length).toBe(1);
 });
+
+test("a search that ends while the next query is typed does not cancel the next one", async () => {
+  await type("cart");
+  setQuery({ text: "cartoon" });
+  started[0]!.send({ files: found("old.ts"), end: "complete" });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(started.map(({ text }) => text)).toEqual(["cart", "cartoon"]);
+});

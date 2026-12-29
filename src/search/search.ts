@@ -49,7 +49,7 @@ export function search() {
     const before = first ? [] : useSearch.getState().files;
     first = false;
     useSearch.setState({ files: [...before, ...files], status: end ?? "running" });
-    if (end) stopSearch();
+    if (end) release(); // Not `stopSearch`: the next search may already be waiting.
   });
   running = mine;
   mine.catch((error: Error) => {
@@ -61,6 +61,10 @@ export function search() {
 
 export function stopSearch() {
   clearTimeout(timer);
+  release();
+}
+
+function release() {
   running?.then((search) => search.stop(), () => {});
   running = undefined;
 }

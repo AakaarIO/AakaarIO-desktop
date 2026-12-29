@@ -18,6 +18,12 @@ test("finds what could be a file, with the line and the column", () => {
     ["./app/(shop)/[id]/page.tsx", undefined, undefined, "./app/(shop)/[id]/page.tsx"],
   ]);
   expect(found("See README.md.")).toEqual([["README.md", undefined, undefined, "README.md"]]);
+  expect(found("at C:\\shop\\src\\a.ts:9:2")).toEqual([
+    ["C:\\shop\\src\\a.ts", 9, 2, "C:\\shop\\src\\a.ts:9:2"],
+  ]);
+  expect(found("file:///C:/shop/src/a.ts:9:2")).toEqual([
+    ["///C:/shop/src/a.ts", 9, 2, "///C:/shop/src/a.ts:9:2"],
+  ]);
   expect(found("three plain words, nothing more")).toEqual([]);
 });
 

@@ -395,7 +395,9 @@ impl Core {
         let root = root.ok_or_else(|| Error::NotFound(path.into()))?;
         let name = root.file_name().unwrap_or(root.as_os_str());
         // Every path crosses to the UI as text, so a folder whose name is not text cannot work.
-        let text = root.to_str().ok_or_else(|| Error::NotText(path.into()))?;
+        let text = files::plain(&root)
+            .to_str()
+            .ok_or_else(|| Error::NotText(path.into()))?;
         let project = db::open_project(&self.db(), &name.to_string_lossy(), text)?;
         if let Vacant(place) = lock(&self.projects).entry(project.id) {
             place.insert(Arc::new(Project::open(root)?));

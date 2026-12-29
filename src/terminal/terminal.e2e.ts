@@ -1,5 +1,33 @@
 import type { Page } from "@playwright/test";
-import { expect, openProject, runAction, test } from "../testing/serve";
+import { expect, onWindows, openProject, runAction, test } from "../testing/serve";
+
+/** PowerShell, which finds the number of the shell on Windows, can take long to start. */
+const SLOW = { timeout: 15_000 };
+
+/** The same commands for `sh` and for `cmd`. */
+const say = onWindows
+  ? {
+      folder: "cd",
+      clear: "cls",
+      then: "&",
+      name: "%name%",
+      setName: (name: string) => `set name=${name}`,
+      size: "mode con",
+      shownSize: /Lines: +(\d+)\n +Columns: +(\d+)[^$]*\$$/,
+      savePid:
+        'powershell -NoProfile -Command "$me = Get-CimInstance Win32_Process -Filter ProcessId=$PID; ' +
+        "[IO.File]::WriteAllText('pid', $me.ParentProcessId)\"",
+    }
+  : {
+      folder: "pwd",
+      clear: "clear",
+      then: ";",
+      name: "$name",
+      setName: (name: string) => `name=${name}`,
+      size: "stty size",
+      shownSize: /^(\d+) (\d+)\n/,
+      savePid: "echo $$ > pid",
+    };
 
 /** What the active terminal shows, which is drawn and so not in the page. */
 const output = (page: Page) =>
@@ -32,28 +60,29 @@ test("two terminals, each with its own shell in the project's folder", async ({ 
   await page.goto(core.url);
   await openProject(page, core.root);
   await openTerminal(page);
-  await enter(page, "pwd; name=first");
+  await enter(page, `${say.folder}${say.then} ${say.setName("first")}`);
   await expectOutput(page).toContain(`\n${core.root}\n`);
 
   await openTerminal(page, "Control+Shift+T");
   await expect(tabs(page)).toHaveText(["Terminal 1", "Terminal 2"]);
-  await enter(page, "name=second; echo is=$name");
+  await enter(page, say.setName("second"));
+  await enter(page, `echo is=${say.name}`);
   await expectOutput(page).toContain("\nis=second");
   await page.keyboard.press("Control+Shift+PageUp");
   await expect(tabs(page).first()).toHaveAttribute("aria-selected", "true");
-  await enter(page, "echo is=$name");
+  await enter(page, `echo is=${say.name}`);
   await expectOutput(page).toContain("\nis=first");
 
   // Hidden, both go on.
   await page.keyboard.press("Control+J");
   await expect(terminal(page)).toHaveCount(0);
   await openTerminal(page);
-  await enter(page, "echo still=$name");
+  await enter(page, `echo still=${say.name}`);
   await expectOutput(page).toContain("\nstill=first");
 
   await enter(page, "exit");
   await expect(tabs(page)).toHaveText(["Terminal 2"]);
-  await enter(page, "echo now=$name");
+  await enter(page, `echo now=${say.name}`);
   await expectOutput(page).toContain("\nnow=second");
   await page.keyboard.press("Control+Shift+W");
   await expect(terminal(page)).toHaveCount(0);
@@ -69,7 +98,7 @@ test("Ctrl and a letter belong to the shell", async ({ page, core }) => {
   await page.keyboard.type("echo one two");
   await page.keyboard.press("Control+W"); // Deletes a word there, and closes a file elsewhere.
   await enter(page, "three");
-  await expectOutput(page).toContain("\none three");
+  await expectOutput(page).toContain(onWindows ? "echo one two^Wthree\n" : "\none three"); // `cmd` just shows it.
   await expect(page.getByRole("tab", { name: "package.json" })).toBeVisible();
   await page.keyboard.press("Control+Shift+P");
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -80,9 +109,9 @@ test("the shell knows the size of the terminal", async ({ page, core }) => {
   await openProject(page, core.root);
   await openTerminal(page);
   const size = async () => {
-    await enter(page, "clear; echo size=$(stty size)=");
-    await expectOutput(page).toMatch(/^size=\d+ \d+=/);
-    return (await output(page)).split("=")[1]!.split(" ").map(Number) as [number, number];
+    await enter(page, `${say.clear}${say.then} ${say.size}`);
+    await expectOutput(page).toMatch(say.shownSize);
+    return say.shownSize.exec(await output(page))!.slice(1).map(Number) as [number, number];
   };
   const [rows, cols] = await size();
   await page.setViewportSize({ width: 800, height: 700 });
@@ -98,8 +127,10 @@ test("a path in the output opens the file at the line", async ({ page, core }) =
   await page.goto(core.url);
   await openProject(page, core.root);
   await openTerminal(page);
-  await enter(page, "clear; echo src/none.ts:1:1; echo 'Error in 日本 ./src/app.ts:3:4, sorry'");
-  await expectOutput(page).toMatch(/sorry\n.*\$$/);
+  const error = "Error in 日本 ./src/app.ts:3:4, sorry";
+  const print = onWindows ? `echo ${error}` : `echo '${error}'`;
+  await enter(page, `${say.clear}${say.then} echo src/none.ts:1:1${say.then} ${print}`);
+  await expectOutput(page).toMatch(/sorry\n+.*\$$/);
   const screen = terminal(page).locator(".xterm-screen");
   const cell = await page.evaluate(async () => {
     const load = (path: string) => import(path);
@@ -126,7 +157,7 @@ test("copies, pastes and clears", async ({ page, core, context }) => {
   await page.goto(core.url);
   await openProject(page, core.root);
   await openTerminal(page);
-  await enter(page, "clear; echo pick-me");
+  await enter(page, `${say.clear}${say.then} echo pick-me`);
   await expectOutput(page).toMatch(/^pick-me\n/);
   const box = (await terminal(page).locator(".xterm-screen").boundingBox())!;
   await page.mouse.dblclick(box.x + 20, box.y + 8);
@@ -145,15 +176,16 @@ test("closing the project ends its shells, and a new start gives a new one", asy
   await page.goto(core.url);
   await openProject(page, core.root);
   await openTerminal(page);
-  await enter(page, "name=old; echo $$ > pid");
-  await expect.poll(() => core.isRunning("pid")).toBe(true);
+  await enter(page, `${say.setName("old")}${say.then} ${say.savePid}`);
+  await expect.poll(() => core.isRunning("pid"), SLOW).toBe(true);
   await page.waitForTimeout(400); // The layout is saved shortly after it changed.
   await page.reload();
   await expectOutput(page).toMatch(/\$$/);
   await terminal(page).locator("textarea").focus();
-  await enter(page, "echo name=$name=; echo $$ > pid");
-  await expectOutput(page).toContain("\nname==");
-  await expect.poll(() => core.isRunning("pid")).toBe(true);
+  await enter(page, `echo name=${say.name}=${say.then} ${say.savePid}`);
+  // `cmd` shows the name of a variable that is not set.
+  await expectOutput(page).toContain(onWindows ? "\nname=%name%=" : "\nname==");
+  await expect.poll(() => core.isRunning("pid"), SLOW).toBe(true);
   await runAction(page, "Close the project");
   await expect(page.getByTestId("version")).toBeVisible();
   await expect.poll(() => core.isRunning("pid")).toBe(false);

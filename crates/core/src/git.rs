@@ -141,7 +141,7 @@ fn find(root: &Path) -> Result<Repository, GitState> {
     match repository.workdir().and_then(|top| top.canonicalize().ok()) {
         Some(top) if top == root => Ok(repository),
         Some(top) => Err(GitState::Within {
-            folder: top.display().to_string(),
+            folder: crate::files::plain(&top).display().to_string(),
         }),
         None => Err(GitState::None),
     }
@@ -255,7 +255,17 @@ impl Project {
         })
     }
 
-    fn git_state(&self, watcher: Option<&mut RecommendedWatcher>, first: bool) -> GitState {
+    fn git_state(&self, mut watcher: Option<&mut RecommendedWatcher>, first: bool) -> GitState {
+        let state = self.look(watcher.as_deref_mut(), first);
+        if !matches!(state, GitState::Failed { .. }) {
+            return state;
+        }
+        // Maybe `git_start` is still making the repository. Once it is done, this is not wrong.
+        drop(lock(&self.git.writing));
+        self.look(watcher, first)
+    }
+
+    fn look(&self, watcher: Option<&mut RecommendedWatcher>, first: bool) -> GitState {
         let state = find(&self.root).and_then(|repository| {
             if let Some(watcher) = watcher {
                 // Again every time: it may be a new folder with the same name.

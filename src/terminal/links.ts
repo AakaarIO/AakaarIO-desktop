@@ -12,9 +12,9 @@ interface NamedPlace {
 }
 
 // Folders may be called "(shop)" or "[id]", as in Next.js, but a path in brackets ends before the
-// closing one. After it comes ":3:5" or, from TypeScript, "(3,5)".
+// closing one. On Windows it can start with a drive. After it comes ":3:5" or, from TypeScript, "(3,5)".
 const PLACE =
-  /((?:\([\w.-]+\)\/|[^\s"'`<>|:(),;*?])+)(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))?/g;
+  /((?:\/*\b[A-Za-z]:(?=[\\/]))?(?:\([\w.-]+\)\/|[^\s"'`<>|:(),;*?])+)(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))?/g;
 
 /** Everything in a line that could name a file. The core knows which ones do. */
 export function placesIn(text: string): NamedPlace[] {

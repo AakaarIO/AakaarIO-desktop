@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use aakaar_protocol::{Entry, EntryKind, FileText};
 
 use crate::ignored::Ignored;
-use crate::watch::Watcher;
+use crate::watch::{Watcher, name};
 use crate::{Error, git, lock};
 
 /// Files over this size are not opened as text.
@@ -157,15 +157,10 @@ impl Project {
 
     /// The file that a path in the output of a program names.
     pub fn named(&self, path: &str) -> Option<String> {
-        let path = Path::new(path);
-        let path = path.strip_prefix(&self.root).unwrap_or(path);
-        let path: PathBuf = path
-            .strip_prefix(".")
-            .unwrap_or(path)
-            .components()
-            .collect();
-        let path = path.to_str()?;
-        self.existing(path).ok()?.is_file().then(|| path.into())
+        let path = without_url_slashes(path);
+        let path = path.strip_prefix(plain(&self.root)).unwrap_or(path);
+        let path = name(path.strip_prefix(".").unwrap_or(path));
+        self.existing(&path).ok()?.is_file().then_some(path)
     }
 
     /// Something that exists in the project, with every link on the way followed.
@@ -205,6 +200,20 @@ impl Project {
             Err(Error::OutsideProject(path.into()))
         }
     }
+}
+
+/// The path in what is left of `file:///C:/shop`. Elsewhere slashes in front mean nothing.
+fn without_url_slashes(path: &str) -> &Path {
+    let rest = Path::new(path.trim_start_matches('/'));
+    let has_drive = matches!(rest.components().next(), Some(Component::Prefix(_)));
+    if has_drive { rest } else { Path::new(path) }
+}
+
+/// A canonical path as people and other programs write it. On Windows the canonical form starts
+/// with `\\?\`, which many programs do not understand. Inside the core it stays, because only
+/// that form can name every file, for example one with a very long path.
+pub fn plain(path: &Path) -> &Path {
+    dunce::simplified(path)
 }
 
 pub fn text(path: &str, bytes: Vec<u8>) -> Result<String, Error> {
@@ -373,13 +382,14 @@ mod tests {
         fs::create_dir(project.root.join("src")).unwrap();
         fs::write(project.root.join("src/a.ts"), "").unwrap();
         fs::write(dir.path().join("out.ts"), "").unwrap();
-        let full = project.root.join("src/a.ts").display().to_string();
+        let full = plain(&project.root).join("src/a.ts").display().to_string();
         for path in [
             "src/a.ts",
             "./src/a.ts",
             "src//a.ts",
             &full,
             &format!("//{full}"),
+            &format!("///{}", full.replace('\\', "/")),
         ] {
             assert_eq!(project.named(path).as_deref(), Some("src/a.ts"), "{path}");
         }
@@ -387,6 +397,32 @@ mod tests {
         for path in ["src", "", ".", "/", "src/b.ts", "../out.ts", &outside] {
             assert_eq!(project.named(path), None, "{path}");
         }
+    }
+
+    /// With junctions: other links need administrator rights on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn refuses_junctions_that_lead_out() {
+        let (dir, project) = project();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("secret"), "s").unwrap();
+        let link = project.root.join("out");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([plain(&link), plain(&outside)])
+            .output();
+        assert!(made.unwrap().status.success());
+        let refused = [
+            code(project.read("out/secret")),
+            code(project.list("out")),
+            code(project.create("out/new", EntryKind::File)),
+            code(project.delete("out/secret")),
+            code(project.rename("out/secret", "mine")),
+            code(project.unlinked("out/secret")),
+        ];
+        assert_eq!(refused, [ErrorCode::OutsideProject; 6]);
+        assert_eq!(fs::read_to_string(outside.join("secret")).unwrap(), "s");
     }
 
     #[cfg(unix)]

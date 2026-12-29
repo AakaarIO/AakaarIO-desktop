@@ -144,4 +144,18 @@ mod tests {
         let config: serde_json::Value = serde_json::from_str(config).unwrap();
         assert_eq!(config["identifier"], aakaar_core::APP_ID);
     }
+
+    /// Until the page has painted, the window shows its own colour.
+    #[test]
+    fn the_window_starts_in_the_colour_of_the_page() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let color = config["app"]["windows"][0]["backgroundColor"].as_str();
+        let page = include_str!("../../src/styles/tokens.css")
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("--c-bg:"))
+            .map(|value| value.split(';').next().unwrap().trim());
+        assert!(page.is_some());
+        assert_eq!(color, page);
+    }
 }
