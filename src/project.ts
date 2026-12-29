@@ -4,6 +4,7 @@ import type { FilesChanged } from "./core/bindings";
 import * as tabs from "./editor/tabs";
 import * as tree from "./files/tree";
 import { followGit, resetGit } from "./git/git";
+import { followRun, resetRun } from "./run/run";
 import { queue } from "./queue";
 import { resetSearch } from "./search/search";
 import { fail, LAYOUT, type Layout, loadStart, useApp } from "./store";
@@ -92,6 +93,7 @@ async function open(path: string) {
   leave = [
     () => void watching.then((files) => files.stop(), () => {}),
     followGit(id),
+    followRun(id),
     keep(id, "layout", useApp, (state) => state.layout),
     keep(id, "expanded", tree.useTree, (state) => state.expanded, (paths) => [...paths]),
     keep(id, "tabs", tabs.useTabs, (state) => state.open),
@@ -111,6 +113,7 @@ async function close() {
   tree.closeTree();
   resetSearch();
   resetGit();
+  resetRun();
   await core.call({ cmd: "close_project", project: project.id });
 }
 

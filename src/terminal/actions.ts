@@ -1,11 +1,14 @@
 import { type Action, inProject } from "../action";
+import { useRun } from "../run/run";
 import { useApp } from "../store";
 import * as terminals from "./terminals";
 
 const active = () => terminals.useTerminals.getState().active!;
 const term = async () => (await import("./sessions")).termOf(active());
 const isOpen = () =>
-  useApp.getState().layout.dockOpen && terminals.useTerminals.getState().active !== null;
+  useApp.getState().layout.dockOpen &&
+  !useRun.getState().shown &&
+  terminals.useTerminals.getState().active !== null;
 
 export const toggleTerminals: Action = {
   id: "terminal.toggle",

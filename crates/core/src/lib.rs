@@ -8,6 +8,7 @@ mod ignored;
 mod input;
 #[cfg(feature = "lab")]
 mod lab;
+mod run;
 mod sandbox;
 mod search;
 pub mod tasks;
@@ -65,6 +66,8 @@ pub enum Error {
     TooLarge(String),
     #[error("{0}")]
     BadPattern(String),
+    #[error("{0}")]
+    CannotRun(String),
     #[error("Git does not know your name and email address yet")]
     NoAuthor,
     #[error("{0}")]
@@ -92,6 +95,7 @@ impl Error {
             Self::NotText(_) => ErrorCode::NotText,
             Self::TooLarge(_) => ErrorCode::TooLarge,
             Self::BadPattern(_) => ErrorCode::BadPattern,
+            Self::CannotRun(_) => ErrorCode::CannotRun,
             Self::NoAuthor => ErrorCode::NoAuthor,
             Self::Git(_) => ErrorCode::Git,
             _ => ErrorCode::Internal,
@@ -114,7 +118,7 @@ pub struct Core {
     inputs: input::Inputs,
     /// By stream id. The subscription owns the terminal; this finds it.
     terminals: Mutex<HashMap<u32, OfProject<Weak<Terminal>>>>,
-    tasks: tasks::Tasks,
+    tasks: Arc<tasks::Tasks>,
     db: Mutex<rusqlite::Connection>,
     #[cfg(feature = "lab")]
     lab: lab::Lab,
@@ -152,7 +156,7 @@ impl Core {
             next_stream: AtomicU32::new(1),
             inputs: input::Inputs::default(),
             terminals: Mutex::default(),
-            tasks: tasks::Tasks::default(),
+            tasks: Arc::default(),
             #[cfg(feature = "lab")]
             lab: lab::Lab::default(),
         })
@@ -278,6 +282,11 @@ impl Core {
                         .await?
                 )
             }
+            Request::RunProject { project } => json!(self.run(project, false).await?),
+            Request::RestartProject { project } => json!(self.run(project, true).await?),
+            Request::StopProject { project } => {
+                json!(self.tasks.stop(project, tasks::Kind::DevServer))
+            }
             Request::ResizeTerminal { id, cols, rows } => {
                 json!(self.terminal(id)?.resize(cols, rows)?)
             }
@@ -357,6 +366,18 @@ impl Core {
                 terminals.insert(id, (project, Arc::downgrade(&terminal)));
                 Box::new((self.inputs.open(id, writer, String::into_bytes), terminal))
             }
+            Stream::Run { project } => {
+                let project = (project, Arc::downgrade(&self.project(project)?));
+                let send = move |state: &_| send(Event::Json(json!(state)));
+                let tasks = self.tasks.clone();
+                Task::boxed(tokio::spawn(run::follow_state(tasks, project, send)))
+            }
+            Stream::RunLog { project } => {
+                let project = (project, Arc::downgrade(&self.project(project)?));
+                let send = move |log: &_| send(Event::Json(json!(log)));
+                let tasks = self.tasks.clone();
+                Task::boxed(tokio::spawn(run::follow_log(tasks, project, send)))
+            }
             Stream::Search { project, query } => {
                 let project = self.project(project)?;
                 let files = project.watcher.files().await;
@@ -427,6 +448,25 @@ impl Core {
     fn project(&self, id: u32) -> Result<Arc<Project>, Error> {
         let project = lock(&self.projects).get(&id).cloned();
         project.ok_or(Error::ProjectGone(id))
+    }
+
+    async fn run(&self, project: u32, again: bool) -> Result<(), Error> {
+        let tasks = self.tasks.clone();
+        let run = move |files: &Project| {
+            let command = run::command(&files.root)?;
+            let kind = tasks::Kind::DevServer;
+            match again {
+                true => tasks.restart(project, kind, &command)?,
+                false => tasks.start(project, kind, &command)?,
+            };
+            Ok(())
+        };
+        self.files(project, run).await?;
+        // It may have been closed meanwhile. Then nobody would ever stop this.
+        if self.project(project).is_err() {
+            self.tasks.close(|of| of == project);
+        }
+        Ok(())
     }
 
     /// Works on a project's files on a thread that may wait for the disk.

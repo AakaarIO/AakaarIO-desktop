@@ -7,6 +7,7 @@ import { FileTree } from "../files/FileTree";
 import { collapseFolders, newFile, newFolder } from "../files/actions";
 import { useGit } from "../git/git";
 import { GitPanel } from "../git/GitPanel";
+import { RunStatus } from "../run/RunStatus";
 import { searchInFiles } from "../search/actions";
 import { SearchPanel } from "../search/SearchPanel";
 import { setLayout, useApp } from "../store";
@@ -132,6 +133,7 @@ function StatusBar() {
             Ln {cursor.line}, Col {cursor.column}
           </span>
         )}
+        <RunStatus />
         <ActionButton action={toggleTerminals}>
           <SquareTerminal size={13} /> Terminal
         </ActionButton>

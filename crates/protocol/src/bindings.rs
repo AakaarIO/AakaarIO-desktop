@@ -8,7 +8,8 @@ use ts_rs::{Config, TS};
 use crate::{
     AppInfo, Commands, Entry, EntryKind, ErrorCode, ErrorInfo, FileMatches, FileText, FilesChanged,
     GitAuthor, GitChange, GitChangeKind, GitChanges, GitState, LineMatch, PROTOCOL_VERSION,
-    Project, RecentProject, Request, SearchEnd, SearchQuery, SearchResults, Stream, Streams, Tick,
+    Project, RecentProject, Request, RunLog, RunState, SearchEnd, SearchQuery, SearchResults,
+    Stream, Streams, Tick,
 };
 
 /// Every generated file and what it should contain.
@@ -37,6 +38,8 @@ pub fn files() -> Vec<(PathBuf, String)> {
                 SearchEnd::decl(&cfg),
                 FileMatches::decl(&cfg),
                 LineMatch::decl(&cfg),
+                RunState::decl(&cfg),
+                RunLog::decl(&cfg),
                 GitState::decl(&cfg),
                 GitChanges::decl(&cfg),
                 GitChange::decl(&cfg),

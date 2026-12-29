@@ -1,5 +1,7 @@
 import { ChevronDown, Eraser, Plus, X } from "lucide-react";
 import { lazy, Suspense } from "react";
+import { Output } from "../run/Output";
+import { showOutput, useRun } from "../run/run";
 import { ActionButton } from "../window/ActionButton";
 import { clearTerminal, newTerminal, toggleTerminals } from "./actions";
 import { closeTerminal, selectTerminal, useTerminals } from "./terminals";
@@ -13,6 +15,8 @@ const Screen = lazy(async () => {
 
 export function Dock() {
   const { open, active } = useTerminals();
+  const started = useRun(({ state }) => state.state !== "idle");
+  const output = useRun(({ shown }) => shown) && started;
   return (
     <section
       data-area="terminal"
@@ -27,23 +31,38 @@ export function Dock() {
           className="flex h-full min-w-0 overflow-x-auto [scrollbar-width:none]"
         >
           {open.map(({ id, number }) => (
-            <Tab key={id} id={id} name={`Terminal ${number}`} selected={id === active} />
+            <Tab key={id} id={id} name={`Terminal ${number}`} selected={!output && id === active} />
           ))}
+          {started && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={output}
+              onClick={showOutput}
+              className={`shrink-0 border-r border-line px-3 text-[13px] focus-visible:shadow-none focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ink ${
+                output ? "bg-surface text-ink-strong" : "text-muted hover:text-ink"
+              }`}
+            >
+              Output
+            </button>
+          )}
         </div>
         <ActionButton action={newTerminal} className="ml-1">
           <Plus size={14} />
         </ActionButton>
         <span className="ml-auto flex">
-          <ActionButton action={clearTerminal}>
-            <Eraser size={14} />
-          </ActionButton>
+          {!output && (
+            <ActionButton action={clearTerminal}>
+              <Eraser size={14} />
+            </ActionButton>
+          )}
           <ActionButton action={toggleTerminals}>
             <ChevronDown size={14} />
           </ActionButton>
         </span>
       </header>
       <div className="min-h-0 flex-1 pt-1 pl-3">
-        <Suspense>{active !== null && <Screen id={active} />}</Suspense>
+        {output ? <Output /> : <Suspense>{active !== null && <Screen id={active} />}</Suspense>}
       </div>
     </section>
   );
@@ -61,7 +80,10 @@ function Tab({ id, name, selected }: { id: number; name: string; selected: boole
         type="button"
         role="tab"
         aria-selected={selected}
-        onClick={() => selectTerminal(id)}
+        onClick={() => {
+          useRun.setState({ shown: false });
+          selectTerminal(id);
+        }}
         className="h-full pl-3 focus-visible:shadow-none focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ink"
       >
         {name}

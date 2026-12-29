@@ -137,9 +137,19 @@ impl Log {
 }
 
 /// The tasks of all open projects. A project has one of each kind at most.
-#[derive(Default)]
 pub struct Tasks {
     all: Mutex<HashMap<(u32, Kind), Arc<Task>>>,
+    /// Told when a task starts, and when a project is closed.
+    started: watch::Sender<()>,
+}
+
+impl Default for Tasks {
+    fn default() -> Self {
+        Self {
+            all: Mutex::default(),
+            started: watch::Sender::new(()),
+        }
+    }
 }
 
 impl Tasks {
@@ -157,7 +167,13 @@ impl Tasks {
         };
         let task = start(kind, port, command)?;
         all.insert((project, kind), task.clone());
+        self.started.send_replace(());
         Ok(task)
+    }
+
+    /// Changes when a task starts, and when a project is closed.
+    pub fn started(&self) -> watch::Receiver<()> {
+        self.started.subscribe()
     }
 
     /// The task that was started last, also if it is over.
@@ -186,6 +202,7 @@ impl Tasks {
         for (_, task) in closed {
             task.end(State::Stopped);
         }
+        self.started.send_replace(());
     }
 }
 

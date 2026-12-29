@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   copyFileSync,
   existsSync,
@@ -29,7 +30,9 @@ function forWindows(home: string) {
   const settings = "[core]\nautocrlf = false\n[init]\ndefaultBranch = main\n";
   writeFileSync(join(home, "config/git/config"), settings);
   return {
-    PATH: [programs, system, join(system, "WindowsPowerShell/v1.0")].join(delimiter),
+    PATH: [programs, system, join(system, "WindowsPowerShell/v1.0"), dirname(process.execPath)].join(
+      delimiter,
+    ),
     PROMPT: "$$",
     USERPROFILE: home,
     HOMEDRIVE: home.slice(0, 2),
@@ -51,8 +54,14 @@ function recycled(home: string) {
     }
     for (const name of names.filter((name) => name.startsWith("$I"))) {
       const about = join(bin, user, name);
+      let text: Buffer;
+      try {
+        text = readFileSync(about);
+      } catch {
+        continue; // Another test has just taken it out.
+      }
       // After 28 bytes comes the path, which ends with a zero.
-      const from = readFileSync(about).subarray(28).toString("utf16le").split("\0")[0]!;
+      const from = text.subarray(28).toString("utf16le").split("\0")[0]!;
       const now = join(bin, user, name.replace("$I", "$R"));
       if (from.startsWith(join(home, "/"))) found.push({ from, about, now });
     }
@@ -89,8 +98,13 @@ export class Core {
     throw new Error("the core did not start");
   }
 
-  stop() {
-    this.serve?.kill();
+  /** Ends the core, and waits until it is gone: on Windows it holds its folder until then. */
+  async stop() {
+    const { serve } = this;
+    if (!serve || serve.exitCode !== null || serve.signalCode !== null) return;
+    const gone = once(serve, "exit");
+    serve.kill();
+    await gone;
   }
 
   /** Whether the process runs whose number is in a file of the project. */
@@ -161,10 +175,10 @@ export const test = base.extend<{ core: Core }>({
     });
     await core.start();
     await use(core);
-    core.stop();
+    await core.stop();
     core.emptyTrash();
     // A shell writes its history when it ends, which can be right now. Then it is tried again.
-    rmSync(core.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    rmSync(core.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   },
 });
 

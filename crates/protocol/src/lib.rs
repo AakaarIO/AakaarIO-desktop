@@ -131,6 +131,18 @@ pub enum Request {
         project: u32,
         path: String,
     },
+    /// Starts the project's dev server. If it runs already, nothing happens. Fails with
+    /// `cannot_run` if the app does not know how, or something is missing.
+    RunProject {
+        project: u32,
+    },
+    RestartProject {
+        project: u32,
+    },
+    /// Ends the dev server and everything it started.
+    StopProject {
+        project: u32,
+    },
     /// Call it when the terminal on the screen has another size.
     ResizeTerminal {
         id: u32,
@@ -183,6 +195,9 @@ pub struct Commands {
     pub git_commit: (),
     pub save_git_author: (),
     pub git_last: String,
+    pub run_project: (),
+    pub restart_project: (),
+    pub stop_project: (),
     pub resize_terminal: (),
     pub ack_terminal: (),
     pub write: (),
@@ -210,6 +225,14 @@ pub enum Stream {
         cols: u16,
         rows: u16,
     },
+    /// How the project's dev server is doing: now, and again after every change.
+    Run {
+        project: u32,
+    },
+    /// What the dev server writes: the last lines first, then what is added.
+    RunLog {
+        project: u32,
+    },
     /// Lines that match, in the order of their files. Closing the stream ends the search.
     Search {
         project: u32,
@@ -229,6 +252,8 @@ pub struct Streams {
     pub git: GitState,
     #[ts(type = "ArrayBuffer")]
     pub terminal: Vec<u8>,
+    pub run: RunState,
+    pub run_log: RunLog,
     pub search: SearchResults,
 }
 
@@ -336,6 +361,30 @@ pub struct LineMatch {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
+pub enum RunState {
+    /// It was not started since the project was opened.
+    Idle,
+    Starting,
+    /// It answers at this address, on this computer only.
+    Running {
+        address: String,
+    },
+    Stopped,
+    /// It ended by itself, or does not answer.
+    Failed {
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct RunLog {
+    /// The lines are of a new start. What came before does not belong to them.
+    pub restarted: bool,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum GitState {
     /// The project has no repository.
     None,
@@ -411,6 +460,8 @@ pub enum ErrorCode {
     TooLarge,
     /// The regular expression or a file pattern of a search is wrong. The message says how.
     BadPattern,
+    /// The app cannot run this project. The message says why.
+    CannotRun,
     /// Neither the person's Git settings nor the app's say who makes a commit.
     NoAuthor,
     /// Git cannot do this. The message says why.

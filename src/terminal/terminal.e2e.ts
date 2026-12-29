@@ -173,6 +173,7 @@ test("copies, pastes and clears", async ({ page, core, context }) => {
 });
 
 test("closing the project ends its shells, and a new start gives a new one", async ({ page, core }) => {
+  test.slow(onWindows, "starts PowerShell twice");
   await page.goto(core.url);
   await openProject(page, core.root);
   await openTerminal(page);

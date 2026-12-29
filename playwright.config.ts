@@ -5,6 +5,8 @@ export default defineConfig({
   testDir: "src",
   testMatch: "**/*.e2e.ts",
   timeout: 30_000,
+  // Windows computers scan every program that starts and every file that is written.
+  expect: { timeout: process.platform === "win32" ? 10_000 : 5_000 },
   use: {
     actionTimeout: 5_000,
     // Set CHROMIUM_PATH to use an installed browser instead of Playwright's download.
