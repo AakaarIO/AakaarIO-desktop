@@ -145,17 +145,28 @@ mod tests {
         assert_eq!(config["identifier"], aakaar_core::APP_ID);
     }
 
-    /// Until the page has painted, the window shows its own colour.
+    /// Until the page has painted, the window on Windows shows the page's colour. Not elsewhere:
+    /// WebKitGTK gives the colour to every frame, also to a customer's page in the preview.
     #[test]
-    fn the_window_starts_in_the_colour_of_the_page() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let color = config["app"]["windows"][0]["backgroundColor"].as_str();
+    fn only_the_window_on_windows_has_the_colour_of_the_page() {
+        let window = |config: &str| {
+            let config: serde_json::Value = serde_json::from_str(config).unwrap();
+            config["app"]["windows"][0].clone()
+        };
+        let everywhere = window(include_str!("../tauri.conf.json"));
+        let mut on_windows = window(include_str!("../tauri.windows.conf.json"));
+        let color = on_windows
+            .as_object_mut()
+            .unwrap()
+            .remove("backgroundColor");
+        assert_eq!(
+            on_windows, everywhere,
+            "the list of windows is replaced, not merged"
+        );
         let page = include_str!("../../src/styles/tokens.css")
             .lines()
             .find_map(|line| line.trim().strip_prefix("--c-bg:"))
             .map(|value| value.split(';').next().unwrap().trim());
-        assert!(page.is_some());
-        assert_eq!(color, page);
+        assert_eq!(color.unwrap().as_str(), page);
     }
 }

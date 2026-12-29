@@ -49,6 +49,32 @@ Tested in a release build (`tauri://localhost`, strict CSP) against a Vite 8 + R
 **Not tested:** macOS, Windows, dev servers other than Vite, HTML that is streamed or has its
 own CSP (which would block the injected script), service workers, cookies.
 
+### Windows (P2-4)
+
+Run on 2026-12-29 against the release app on Windows 11, WebView2, with a frame on
+`http://127.0.0.1`. The app's own page sent the same requests as a control, and they worked.
+
+**Answer: a frame is not enough on Windows. By the rule of P2-4 the preview is its own webview.**
+
+| Check | Result |
+|---|---|
+| `call`, `subscribe`, `open_project`, closing the window, with the real key | Refused by the ACL, because the origin is not the app's. Nothing ran |
+| The same through `window.ipc` and `chrome.webview` | Nothing ran |
+| Wrong key, no key, a frame without `allow-same-origin` | Refused |
+| Sending the frame to `http://tauri.localhost` | Blocked |
+| `window.__TAURI_INTERNALS__` in the frame | **There, with the real key.** On WebView2 the start scripts run in every frame |
+| `plugin:__TAURI_CHANNEL__\|fetch` with the real key | **Not refused.** Tauri leaves it out of the ACL |
+
+The last two together leak. An event over 8 KB (1 KB for bytes) waits in Tauri for the page to
+fetch it, under a number that counts up from 0 for each webview. The frame shares the app's
+webview, so it can fetch first. While the app's page was busy for 500 ms, a hostile frame took the
+results of 2 searches out of 3, and the app showed none. With an idle page it got nothing in 3.
+A webview of its own has its own numbers and data. That it holds there is read in Tauri's code,
+not tested.
+
+`backgroundColor` does not reach a frame here: a page without a background stays white. It is set
+in `tauri.windows.conf.json` only.
+
 **Fallback cost:** not needed on Linux. If another OS fails, a child webview is the next step.
 
 ## Streams (P0-6)
