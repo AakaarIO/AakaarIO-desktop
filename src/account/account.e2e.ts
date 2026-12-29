@@ -33,6 +33,25 @@ it("signs in on the website, and out again", async ({ page, core, website }) => 
   await expect(signInButton(page)).toBeVisible();
 });
 
+it("asks to sign in before it opens the last project again", async ({ page, core, website }) => {
+  void website;
+  await page.goto(core.url);
+  await openBrowser(page);
+  await giveCode(page, CODE);
+  await page.getByRole("button", { name: "Open folder…" }).click();
+  await page.getByLabel("Path of the folder").fill(core.root);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tree")).toBeVisible();
+  // Signed in, the project comes back.
+  await page.reload();
+  await expect(page.getByRole("tree")).toBeVisible();
+  await runAction(page, "Sign out of AakaarIO");
+  await page.waitForTimeout(300);
+  await page.reload();
+  await expect(signInButton(page)).toBeVisible();
+  await expect(page.getByRole("tree")).toHaveCount(0);
+});
+
 it("a code is of no use after the app asked again", async ({ page, core, website }) => {
   await page.goto(core.url);
   await openBrowser(page);

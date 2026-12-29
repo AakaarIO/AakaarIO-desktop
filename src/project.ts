@@ -1,5 +1,5 @@
 import type { StoreApi } from "zustand";
-import { loadAccount } from "./account/account";
+import { loadAccount, useAccount } from "./account/account";
 import { core, pickFolder } from "./core";
 import type { FilesChanged } from "./core/bindings";
 import * as tabs from "./editor/tabs";
@@ -51,7 +51,9 @@ export async function start() {
     await loadAccount();
     const last = await core.call({ cmd: "load_setting", key: LAST });
     const there = useApp.getState().recent.some(({ root, missing }) => root === last && !missing);
-    if (there) await openProject(last as string);
+    // Signing in comes first, as on the website, unless the person chose to work without it.
+    const { account, local } = useAccount.getState();
+    if (there && (account.state === "signed_in" || local)) await openProject(last as string);
   } catch (error) {
     fail(error);
   }
