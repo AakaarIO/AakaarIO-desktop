@@ -12,6 +12,10 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 pub enum Profile {
     /// The user's own shell: never restricted, never used by the agent.
     UserShell,
+    /// Runs the project's own code and serves its pages.
+    DevServer,
+    /// Fetches the project's dependencies.
+    Install,
     /// Reads the project and its dependencies.
     #[cfg(feature = "lab")]
     LanguageServer,
@@ -23,6 +27,8 @@ pub enum Stdio {
     /// Plain pipes, with stderr passed on; the process leads its own group.
     #[cfg(feature = "lab")]
     Pipes,
+    /// No input; output and errors in two pipes. The process leads its own group.
+    Output,
 }
 
 pub struct Sandbox;
@@ -43,32 +49,45 @@ impl Sandbox {
                     reader: Some(pty.master.try_clone_reader().map_err(other)?),
                     writer: Some(pty.master.take_writer().map_err(other)?),
                     pty: Some(pty.master),
+                    errors: None,
                     child: Some(child),
                 })
             }
-            #[cfg(feature = "lab")]
-            Stdio::Pipes => {
+            pipes => {
                 let mut argv = command.get_argv().iter();
                 let program = argv.next().ok_or_else(|| other("no program to start"))?;
                 let mut plain = std::process::Command::new(program);
                 plain.args(argv).envs(command.iter_extra_env_as_str());
-                plain.stdin(std::process::Stdio::piped());
                 plain.stdout(std::process::Stdio::piped());
+                if matches!(pipes, Stdio::Output) {
+                    plain.stdin(std::process::Stdio::null());
+                    plain.stderr(std::process::Stdio::piped());
+                } else {
+                    plain.stdin(std::process::Stdio::piped());
+                }
                 if let Some(dir) = command.get_cwd() {
                     plain.current_dir(dir);
                 }
                 #[cfg(unix)]
                 std::os::unix::process::CommandExt::process_group(&mut plain, 0);
+                #[cfg(windows)]
+                {
+                    // Or Windows opens a console window for it.
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    std::os::windows::process::CommandExt::creation_flags(
+                        &mut plain,
+                        CREATE_NO_WINDOW,
+                    );
+                }
                 let mut child = plain.spawn()?;
                 #[cfg(windows)]
                 let job = job_of(&child)?;
-                let stdin = child.stdin.take().ok_or_else(|| other("no stdin"))?;
-                let stdout = child.stdout.take().ok_or_else(|| other("no stdout"))?;
                 Ok(SandboxedProcess {
                     #[cfg(windows)]
                     job,
-                    reader: Some(Box::new(stdout)),
-                    writer: Some(Box::new(stdin)),
+                    reader: child.stdout.take().map(|pipe| Box::new(pipe) as _),
+                    errors: child.stderr.take().map(|pipe| Box::new(pipe) as _),
+                    writer: child.stdin.take().map(|pipe| Box::new(pipe) as _),
                     pty: None,
                     child: Some(Box::new(child)),
                 })
@@ -120,6 +139,8 @@ pub struct SandboxedProcess {
     #[cfg_attr(not(test), expect(dead_code, reason = "it only has to be held"))]
     job: win32job::Job,
     pub reader: Option<Box<dyn Read + Send>>,
+    /// Only with [`Stdio::Output`]; elsewhere errors are in the output or passed on.
+    pub errors: Option<Box<dyn Read + Send>>,
     pub writer: Option<Box<dyn Write + Send>>,
     pub pty: Option<Box<dyn MasterPty + Send>>,
     child: Option<Box<dyn Child + Send + Sync>>,
@@ -135,6 +156,12 @@ impl SandboxedProcess {
     #[cfg(all(test, windows))]
     pub fn family(&self) -> Vec<usize> {
         self.job.query_process_id_list().unwrap()
+    }
+
+    /// None while it runs.
+    pub fn exit_code(&mut self) -> Option<u32> {
+        let ended = self.child.as_mut()?.try_wait().ok()?;
+        ended.map(|status| status.exit_code())
     }
 
     /// Runs `then` once the process has ended by itself or was ended. On Windows the reader of a

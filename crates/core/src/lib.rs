@@ -10,6 +10,7 @@ mod input;
 mod lab;
 mod sandbox;
 mod search;
+pub mod tasks;
 mod terminal;
 mod watch;
 
@@ -113,6 +114,7 @@ pub struct Core {
     inputs: input::Inputs,
     /// By stream id. The subscription owns the terminal; this finds it.
     terminals: Mutex<HashMap<u32, OfProject<Weak<Terminal>>>>,
+    tasks: tasks::Tasks,
     db: Mutex<rusqlite::Connection>,
     #[cfg(feature = "lab")]
     lab: lab::Lab,
@@ -150,6 +152,7 @@ impl Core {
             next_stream: AtomicU32::new(1),
             inputs: input::Inputs::default(),
             terminals: Mutex::default(),
+            tasks: tasks::Tasks::default(),
             #[cfg(feature = "lab")]
             lab: lab::Lab::default(),
         })
@@ -171,6 +174,7 @@ impl Core {
                 let closed = lock(&self.projects).remove(&project);
                 drop(closed);
                 self.end_terminals(|of| of == project);
+                self.tasks.close(|of| of == project);
                 Value::Null
             }
             Request::RecentProjects => json!(self.recent_projects()?),
@@ -369,7 +373,12 @@ impl Core {
     /// To call before the app quits.
     pub fn shutdown(&self) {
         self.end_terminals(|_| true);
+        self.tasks.close(|_| true);
         sandbox::wait_until_ended(Duration::from_secs(1));
+    }
+
+    pub fn tasks(&self) -> &tasks::Tasks {
+        &self.tasks
     }
 
     fn end_terminals(&self, which: impl Fn(u32) -> bool) {
