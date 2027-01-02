@@ -17,7 +17,6 @@ export const pickInApp = () => invoke<string | null>("pick_folder").catch(fail);
 export type WebPage =
   | "signup"
   | "connect"
-  | "templates"
   | "gallery"
   | "deployer"
   | "maintenance"

@@ -16,21 +16,29 @@ import { openWebsite } from "../core";
 import type { WebPage } from "../core/tauri";
 import { fail } from "../store";
 import { openFolder } from "../window/actions";
+import { goTo, type Page, usePage } from "./page";
 import { BrandWordmark } from "./Wordmark";
 import styles from "./build.module.css";
 import pill from "./credits.module.css";
 import { calm, trackGlass } from "./motion";
 
-/** The parts of AakaarIO. Only Build is in the app so far; the others open on the website. */
-const PAGES: { label: string; Icon: typeof Code2; page?: WebPage }[] = [
-  { label: "Build", Icon: Code2 },
+/** The parts of AakaarIO. Those with `web` are not in the app yet, and open on the website. */
+const PAGES: {
+  label: string;
+  Icon: typeof Code2;
+  page?: Page;
+  web?: WebPage;
+}[] = [
+  { label: "Build", Icon: Code2, page: "build" },
   { label: "Templates", Icon: FileText, page: "templates" },
-  { label: "Gallery", Icon: Image, page: "gallery" },
-  { label: "Deploy", Icon: Cloud, page: "deployer" },
-  { label: "Maintain", Icon: Wrench, page: "maintenance" },
+  { label: "Gallery", Icon: Image, web: "gallery" },
+  { label: "Deploy", Icon: Cloud, web: "deployer" },
+  { label: "Maintain", Icon: Wrench, web: "maintenance" },
 ];
 
 function PillNav() {
+  const here = usePage((state) => state.page);
+  const current = PAGES.findIndex((one) => one.page === here);
   const indicator = useRef<HTMLSpanElement>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const placed = useRef(false);
@@ -45,36 +53,31 @@ function PillNav() {
     placed.current = true;
   };
   useLayoutEffect(() => {
-    moveTo(0, false);
-    void document.fonts.ready.then(() => moveTo(0, false));
-  }, []);
+    moveTo(current, false);
+    void document.fonts.ready.then(() => moveTo(current, false));
+  }, [current]);
   return (
     <nav
       aria-label="Pages"
       className={`${styles.pillNav} ${styles.glass}`}
-      onMouseLeave={() => moveTo(0)}
+      onMouseLeave={() => moveTo(current)}
       onPointerMove={trackGlass}
     >
       <span ref={indicator} className={styles.pillInd} aria-hidden="true" />
-      {PAGES.map(({ label, Icon, page }, index) => (
+      {PAGES.map(({ label, Icon, page, web }, index) => (
         <button
           key={label}
           ref={(item) => void (items.current[index] = item)}
           type="button"
           className={styles.pillLink}
-          aria-current={page ? undefined : "page"}
-          title={page ? `${label} opens on aakaario.com` : undefined}
-          onClick={() => page && openWebsite(page).catch(fail)}
+          aria-current={index === current ? "page" : undefined}
+          title={web ? `${label} opens on aakaario.com` : undefined}
+          onClick={() => (page ? goTo(page) : web && openWebsite(web).catch(fail))}
           onMouseEnter={() => moveTo(index)}
           onFocus={() => moveTo(index)}
-          onBlur={() => moveTo(0)}
+          onBlur={() => moveTo(current)}
         >
-          <Icon
-            className={styles.pillIcon}
-            size={18}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
+          <Icon className={styles.pillIcon} size={18} strokeWidth={1.8} aria-hidden="true" />
           <span className={styles.pillLabel}>{label}</span>
         </button>
       ))}
@@ -100,14 +103,7 @@ function OrionButton() {
               <stop offset="1" stopColor="#ff6b00" />
             </linearGradient>
           </defs>
-          <circle
-            cx="24"
-            cy="24"
-            r="12.5"
-            fill="none"
-            stroke="url(#orbPlanet)"
-            strokeWidth="3.4"
-          />
+          <circle cx="24" cy="24" r="12.5" fill="none" stroke="url(#orbPlanet)" strokeWidth="3.4" />
           <g className={styles.navOrbRing}>
             <path
               d="M6.5 33.5c-2.6-3.4 6.4-10.9 17.6-15.7 10.6-4.6 19-5.6 17.6-1.9"
@@ -159,8 +155,7 @@ export function ConsoleHeader() {
     if (!menu) return;
     const outside = (event: MouseEvent) =>
       !header.current?.contains(event.target as Node) && setMenu(false);
-    const escape = (event: KeyboardEvent) =>
-      event.key === "Escape" && setMenu(false);
+    const escape = (event: KeyboardEvent) => event.key === "Escape" && setMenu(false);
     document.addEventListener("mousedown", outside);
     document.addEventListener("keydown", escape);
     return () => {
@@ -169,11 +164,7 @@ export function ConsoleHeader() {
     };
   }, [menu]);
   return (
-    <header
-      ref={header}
-      className={styles.header}
-      data-calm={calm() ? "true" : undefined}
-    >
+    <header ref={header} className={styles.header} data-calm={calm() ? "true" : undefined}>
       <span
         className={`${styles.brand} ${styles.brandCapsule} ${styles.glass}`}
         onPointerMove={trackGlass}
@@ -202,12 +193,8 @@ export function ConsoleHeader() {
             <User size={18} aria-hidden="true" />
           </button>
           {menu && (
-            <div
-              className={`${styles.menu} ${styles.menuRight} ${styles.glass} ${styles.menuPop}`}
-            >
-              {account.state === "signed_in" && (
-                <p className={styles.menuTitle}>{account.email}</p>
-              )}
+            <div className={`${styles.menu} ${styles.menuRight} ${styles.glass} ${styles.menuPop}`}>
+              {account.state === "signed_in" && <p className={styles.menuTitle}>{account.email}</p>}
               <button
                 type="button"
                 className={styles.menuItem}

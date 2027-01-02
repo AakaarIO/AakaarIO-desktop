@@ -66,23 +66,17 @@ export function useGlyphField(
     const spot = { x: 0, y: 0, r: 0 };
 
     const draw = (t: number) => {
-      const tx = pointer.active
-        ? pointer.x
-        : w * (0.5 + 0.34 * Math.sin(t * 0.00031));
-      const ty = pointer.active
-        ? pointer.y
-        : h * (0.42 + 0.18 * Math.sin(t * 0.00053 + 1.3));
+      const tx = pointer.active ? pointer.x : w * (0.5 + 0.34 * Math.sin(t * 0.00031));
+      const ty = pointer.active ? pointer.y : h * (0.42 + 0.18 * Math.sin(t * 0.00053 + 1.3));
       const speed = still ? 1 : follow;
       spot.x += (tx - spot.x) * speed;
       spot.y += (ty - spot.y) * speed;
       spot.r +=
-        ((pointer.active ? activeRadius : idleRadius) - spot.r) *
-        (still ? 1 : follow * 0.75);
+        ((pointer.active ? activeRadius : idleRadius) - spot.r) * (still ? 1 : follow * 0.75);
 
       if (!still) {
         const changes = Math.max(1, (grid.length * 0.012) | 0);
-        for (let k = 0; k < changes; k++)
-          grid[(Math.random() * grid.length) | 0] = glyph();
+        for (let k = 0; k < changes; k++) grid[(Math.random() * grid.length) | 0] = glyph();
       }
 
       ctx.clearRect(0, 0, w, h);
@@ -152,9 +146,7 @@ export function useGlyphField(
     });
     sized.observe(canvas);
     // Nothing is drawn while the field is out of sight, or the window is.
-    const seen = new IntersectionObserver(([entry]) =>
-      entry?.isIntersecting ? start() : stop(),
-    );
+    const seen = new IntersectionObserver(([entry]) => (entry?.isIntersecting ? start() : stop()));
     seen.observe(root);
     const shown = () => (document.hidden ? stop() : start());
     document.addEventListener("visibilitychange", shown);
@@ -168,14 +160,5 @@ export function useGlyphField(
       root.removeEventListener("pointermove", onMove);
       root.removeEventListener("pointerleave", onLeave);
     };
-  }, [
-    rootRef,
-    canvasRef,
-    hazeRef,
-    idleRadius,
-    activeRadius,
-    hotAlpha,
-    wideAlpha,
-    follow,
-  ]);
+  }, [rootRef, canvasRef, hazeRef, idleRadius, activeRadius, hotAlpha, wideAlpha, follow]);
 }

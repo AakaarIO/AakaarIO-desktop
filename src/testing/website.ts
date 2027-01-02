@@ -28,6 +28,9 @@ export class Website {
   /** What the Blueprint agent was asked, and what it answers. */
   described: string[] = [];
   blueprint: [number, object] = [200, { blueprint: BLUEPRINT, metadata: {} }];
+  /** The ids of the saved templates, and what the catalog was told of. */
+  saved: string[] = [];
+  events: { id: string; action: string }[] = [];
   private server?: Server;
 
   async start() {
@@ -35,7 +38,8 @@ export class Website {
       let body = "";
       request.on("data", (part) => (body += part));
       request.on("end", () => {
-        const [status, answer] = this.answer(request.url!, body, request.headers.authorization);
+        const { url, method, headers } = request;
+        const [status, answer] = this.answer(url!, method!, body, headers.authorization);
         response.writeHead(status, { "content-type": "application/json" });
         response.end(JSON.stringify(answer));
       });
@@ -46,7 +50,61 @@ export class Website {
 
   stop = () => this.server?.close();
 
-  private answer(url: string, body: string, authorization?: string): [number, object] {
+  private catalog(
+    url: string,
+    method: string,
+    body: string,
+    authorization?: string,
+  ): [number, object] {
+    const { pathname, searchParams } = new URL(url, "http://x");
+    const path = pathname.replace("/api/v1/app/catalog/", "");
+    if (path === "templates") {
+      const q = (searchParams.get("q") ?? "").toLowerCase();
+      const category = searchParams.get("category") ?? "";
+      const items = TEMPLATES.filter(
+        (one) => one.name.toLowerCase().includes(q) && (!category || one.category === category),
+      );
+      return [
+        200,
+        {
+          items,
+          total: items.length,
+          page: 1,
+          pages: 1,
+          catalog_size: TEMPLATES.length,
+        },
+      ];
+    }
+    if (authorization !== "Bearer T1") return [401, {}];
+    const favorites = () => ({
+      items: this.saved.map((id) => ({ kind: "template", id })),
+    });
+    if (path === "favorites" && method === "GET") return [200, favorites()];
+    if (path === "favorites" && method === "POST") {
+      this.saved.unshift(JSON.parse(body).id);
+      return [200, favorites()];
+    }
+    if (path.startsWith("favorites/template/") && method === "DELETE") {
+      this.saved = this.saved.filter((id) => id !== path.split("/")[2]);
+      return [200, favorites()];
+    }
+    if (path === "events") {
+      this.events.unshift(JSON.parse(body));
+      return [200, { ok: true }];
+    }
+    if (path === "recent") {
+      const at = new Date().toISOString();
+      return [200, { items: this.events.map((event) => ({ ...event, at })) }];
+    }
+    return [404, {}];
+  }
+
+  private answer(
+    url: string,
+    method: string,
+    body: string,
+    authorization?: string,
+  ): [number, object] {
     if (url.startsWith("/desktop/connect?")) {
       this.challenge = new URL(url, "http://x").searchParams.get("challenge")!;
       return [200, {}];
@@ -63,6 +121,8 @@ export class Website {
       this.described.push(JSON.parse(body).description);
       return this.blueprint;
     }
+    if (url.startsWith("/api/v1/app/catalog/"))
+      return this.catalog(url, method, body, authorization);
     if (url !== "/api/v1/app/credits/wallet") return [404, {}];
     if (this.ended || authorization !== "Bearer T1") return [401, {}];
     return [200, { available: 1250, reserved: 0 }];
@@ -80,7 +140,8 @@ export const it = test.extend<{ website: Website }>({
   },
 });
 
-export const signInButton = (page: Page) => page.getByRole("button", { name: "Sign in with AakaarIO" });
+export const signInButton = (page: Page) =>
+  page.getByRole("button", { name: "Sign in with AakaarIO" });
 
 /** Opens the website as the button does, and closes it again. Returns its address. */
 export async function openBrowser(page: Page, button = signInButton(page)) {
@@ -96,6 +157,30 @@ export async function giveCode(page: Page, code: string) {
   await page.keyboard.press("Enter");
 }
 
+const card = (id: string, name: string, category: string, kind: string, mode: string) => ({
+  id,
+  kind: "template",
+  name,
+  category,
+  style: "Minimal",
+  tier: "free",
+  description: `${name}, ready to change.`,
+  frameworks: ["Next.js", "Tailwind"],
+  responsive: ["desktop", "mobile"],
+  features: ["Accounts", "Search"],
+  pages: ["Home", "Pricing"],
+  preview: { kind, tone: "dark" },
+  uses: 0,
+  mode,
+  prompt: `A ${name.toLowerCase()} for a small team.`,
+});
+
+/** A small catalog in the shape of the server's. */
+const TEMPLATES = [
+  card("crm", "AI CRM", "CRM & Business", "crm", "fullstack"),
+  card("shop", "Pottery Store", "E-commerce Stores", "store", "fullstack"),
+  card("folio", "Designer Portfolio", "Portfolios", "portfolio", "frontend"),
+];
 
 /** Signs in as the stand-in website's only account. */
 export async function signIn(page: Page) {

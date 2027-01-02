@@ -220,6 +220,7 @@ impl Core {
             Request::SignOut => json!(self.cloud.sign_out()?),
             Request::Credits => json!(self.cloud.credits().await?),
             Request::Blueprint { description } => self.cloud.blueprint(&description).await?,
+            Request::Catalog { ask } => self.cloud.catalog(ask).await?,
             Request::ListFolder { project, path } => {
                 json!(self.files(project, move |files| files.list(&path)).await?)
             }

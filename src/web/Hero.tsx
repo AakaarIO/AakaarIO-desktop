@@ -7,10 +7,7 @@ import { calm, EASE } from "./motion";
 /** "BuildIO", a letter at a time, so that the page can bring the letters in one after another. */
 export function HeroWordmark() {
   const letter = (text: string, accent = false) => (
-    <span
-      className={`${styles.letter} ${accent ? styles.letterAccent : ""}`}
-      data-anim="letter"
-    >
+    <span className={`${styles.letter} ${accent ? styles.letterAccent : ""}`} data-anim="letter">
       {text}
     </span>
   );
@@ -36,13 +33,7 @@ export function HeroWordmark() {
 }
 
 /** One sentence at a time; the next one rises in, word by word. */
-export function RotatingLede({
-  lines,
-  interval = 5200,
-}: {
-  lines: string[];
-  interval?: number;
-}) {
+export function RotatingLede({ lines, interval = 5200 }: { lines: string[]; interval?: number }) {
   const [active, setActive] = useState(0);
   const stack = useRef<HTMLSpanElement>(null);
   const paused = useRef(false);

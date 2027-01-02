@@ -1,8 +1,7 @@
 // The website's motion helpers (prompt-entry/_components/motionBase.js).
 import type { PointerEvent } from "react";
 
-export const calm = () =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export const EASE = {
   outExpo: "expo.out",

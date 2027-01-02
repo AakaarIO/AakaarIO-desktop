@@ -26,13 +26,7 @@ export function LogoMark() {
       }}
     >
       <img src={base} alt="" draggable={false} style={layer} />
-      <img
-        src={dot}
-        alt=""
-        draggable={false}
-        className="ft-dot"
-        style={layer}
-      />
+      <img src={dot} alt="" draggable={false} className="ft-dot" style={layer} />
     </span>
   );
 }

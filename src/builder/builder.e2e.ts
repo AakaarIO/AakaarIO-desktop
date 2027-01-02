@@ -4,11 +4,7 @@ import { it, signIn } from "../testing/website";
 const IDEA =
   "A booking app for my yoga studio: a class schedule people can sign up for, with accounts, a contact form and pricing.";
 
-it("describes a project and gets the plan for it", async ({
-  page,
-  core,
-  website,
-}) => {
+it("describes a project and gets the plan for it", async ({ page, core, website }) => {
   await page.goto(core.url);
   await signIn(page);
   await expect(page.getByRole("heading", { name: "BuildIO" })).toBeVisible();
@@ -39,47 +35,31 @@ it("describes a project and gets the plan for it", async ({
   // The description and the history are there again after a new start.
   await page.waitForTimeout(600);
   await page.reload();
-  await expect(page.getByLabel("Describe More")).toHaveValue(
-    `${IDEA} And a blog.`,
-  );
-  const history = page.getByRole("complementary", { name: "History" });
+  await expect(page.getByLabel("Describe More")).toHaveValue(`${IDEA} And a blog.`);
+  const history = page.getByRole("complementary", { name: "Templates and history" });
+  await history.getByRole("tab", { name: "History" }).click();
   await expect(history).toContainText("Complete app");
   await expect(history).toContainText("just now");
   await page.getByLabel("Describe More").fill("");
   await history.getByRole("button", { name: /^A booking app/ }).click();
   await expect(page.getByLabel("Describe More")).toHaveValue(IDEA);
   await history.getByRole("button", { name: "Clear history" }).click();
-  await history
-    .getByRole("button", { name: "Click again to clear all history" })
-    .click();
+  await history.getByRole("button", { name: "Click again to clear all history" }).click();
   await expect(history).toContainText("Nothing here yet.");
 });
 
-it("says why there is no plan, and keeps what was written", async ({
-  page,
-  core,
-  website,
-}) => {
-  website.blueprint = [
-    402,
-    { code: "NO_CREDITS", message: "You are out of credits." },
-  ];
+it("says why there is no plan, and keeps what was written", async ({ page, core, website }) => {
+  website.blueprint = [402, { code: "NO_CREDITS", message: "You are out of credits." }];
   await page.goto(core.url);
   await signIn(page);
   await page.getByRole("button", { name: "Bakery shop with prices" }).click();
   await page.getByRole("button", { name: "Create my website" }).click();
-  await expect(page.getByRole("alert")).toContainText(
-    "You are out of credits.",
-  );
-  await expect(page.getByLabel("Describe More")).toHaveValue(
-    /neighbourhood bakery/,
-  );
+  await expect(page.getByRole("alert")).toContainText("You are out of credits.");
+  await expect(page.getByLabel("Describe More")).toHaveValue(/neighbourhood bakery/);
 
   // A session that ended leads back to signing in.
   website.ended = true;
   website.blueprint = [401, {}];
   await page.getByRole("button", { name: "Create my website" }).click();
-  await expect(
-    page.getByRole("button", { name: "Sign in with AakaarIO" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in with AakaarIO" })).toBeVisible();
 });

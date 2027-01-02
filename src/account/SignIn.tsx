@@ -38,8 +38,10 @@ export function SignIn() {
       className="flex h-full flex-col items-center justify-center gap-4 overflow-y-auto bg-cover bg-center p-6"
       style={{ backgroundImage: `url(${room})` }}
     >
-      <p aria-label="AakaarIO"
-        className="flex items-center text-4xl font-bold tracking-tight text-ink-strong">
+      <p
+        aria-label="AakaarIO"
+        className="flex items-center text-4xl font-bold tracking-tight text-ink-strong"
+      >
         <LogoMark />
         <span>
           akaar<span className="text-accent">IO</span>

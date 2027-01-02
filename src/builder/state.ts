@@ -67,9 +67,7 @@ export async function loadBuilder() {
 let saving: ReturnType<typeof setTimeout> | undefined;
 
 /** Changes what is being described. Kept for the next start, shortly after. */
-export function describe(
-  change: Partial<Pick<Builder, "prompt" | "mode" | "niche">>,
-) {
+export function describe(change: Partial<Pick<Builder, "prompt" | "mode" | "niche">>) {
   useBuilder.setState({ ...change, error: "" });
   clearTimeout(saving);
   saving = setTimeout(() => {
@@ -89,8 +87,7 @@ export const forget = (past: Past) =>
 export const forgetAll = () => keepHistory([]);
 
 type Json = Record<string, unknown>;
-const list = (value: unknown) =>
-  Array.isArray(value) ? (value as Json[]) : [];
+const list = (value: unknown) => (Array.isArray(value) ? (value as Json[]) : []);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** The server's blueprint, as far as the plan shows it. Anything may be missing. */

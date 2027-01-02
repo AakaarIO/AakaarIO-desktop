@@ -5,7 +5,7 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use aakaar_protocol::{Account, AccountNews};
+use aakaar_protocol::{Account, AccountNews, CatalogAsk};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
@@ -213,6 +213,70 @@ impl Cloud {
         Err(match (status.as_u16(), said) {
             (429, _) => Error::Cloud("Too many AI requests. Wait a minute and try again.".into()),
             (402 | 403 | 409 | 422 | 503, Some(said)) => Error::Cloud(said.into()),
+            _ => failed(status),
+        })
+    }
+
+    /// The templates of the website, and what the person did with them.
+    pub async fn catalog(&self, ask: CatalogAsk) -> Result<Value, Error> {
+        const FILTERS: [&str; 9] = [
+            "q",
+            "category",
+            "style",
+            "framework",
+            "tier",
+            "device",
+            "sort",
+            "page",
+            "page_size",
+        ];
+        // It becomes a part of the address.
+        let checked = |id: String| {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+            let fits = (1..=100).contains(&id.len()) && id.chars().all(plain);
+            fits.then_some(id)
+                .ok_or_else(|| Error::Cloud("That is not a template of the catalog.".into()))
+        };
+        let get = |path: &str| self.client().get(self.url(path));
+        let template = |id: &str| json!({ "kind": "template", "id": id });
+        let (request, open) = match ask {
+            CatalogAsk::Templates { filters } => {
+                let filters = filters.into_iter();
+                let filters: Vec<_> = filters
+                    .filter(|(key, value)| FILTERS.contains(&&**key) && !value.is_empty())
+                    .collect();
+                (get("catalog/templates").query(&filters), true)
+            }
+            CatalogAsk::Favorites => (get("catalog/favorites"), false),
+            CatalogAsk::Recent => (get("catalog/recent?kind=template"), false),
+            CatalogAsk::Save { id } => {
+                let save = self.client().post(self.url("catalog/favorites"));
+                (save.json(&template(&checked(id)?)), false)
+            }
+            CatalogAsk::Unsave { id } => {
+                let path = format!("catalog/favorites/template/{}", checked(id)?);
+                (self.client().delete(self.url(&path)), false)
+            }
+            CatalogAsk::Track { id, used } => {
+                let mut event = template(&checked(id)?);
+                event["action"] = json!(if used { "use" } else { "view" });
+                let track = self.client().post(self.url("catalog/events"));
+                (track.json(&event), false)
+            }
+        };
+        // Anyone may look at the catalog. Signed in, the server also knows whose look it is.
+        let (status, answer) = if open && self.session()?.is_none() {
+            let response = send(request).await?;
+            (response.status(), response.json().await.unwrap_or_default())
+        } else {
+            self.ask(request).await?
+        };
+        if status.is_success() && answer.is_object() {
+            return Ok(answer);
+        }
+        let said = answer["error"]["message"].as_str();
+        Err(match said.or_else(|| answer["detail"].as_str()) {
+            Some(said) if status.is_client_error() => Error::Cloud(said.into()),
             _ => failed(status),
         })
     }
@@ -544,6 +608,75 @@ mod tests {
         let asked = asked.await.unwrap();
         assert!(asked[1].starts_with("POST /api/v1/app/blueprint/generate "));
         assert!(asked[1].contains("Bearer T1") && asked[1].contains(r#"{"description":"a shop"}"#));
+    }
+
+    #[tokio::test]
+    async fn reads_the_catalog_and_keeps_what_the_person_saved() {
+        let (cloud, asked) = server(vec![
+            (200, r#"{"items":[{"id":"crm"}],"total":1}"#),
+            (200, SIGNED_IN),
+            (200, r#"{"items":[],"total":0}"#),
+            (200, r#"{"items":[{"kind":"template","id":"crm"}]}"#),
+            (200, r#"{"items":[]}"#),
+            (200, r#"{"ok":true}"#),
+            (404, r#"{"error":{"message":"No such template."}}"#),
+        ])
+        .await;
+        let filters = |pairs: &[(&str, &str)]| CatalogAsk::Templates {
+            filters: pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        // Without an account: the catalog is open, the rest is not.
+        let all = cloud
+            .catalog(filters(&[("sort", "newest"), ("evil", "1"), ("q", "")]))
+            .await;
+        assert_eq!(all.unwrap()["items"][0]["id"], "crm");
+        assert!(matches!(
+            cloud.catalog(CatalogAsk::Favorites).await,
+            Err(Error::SignedOut)
+        ));
+        cloud.begin().unwrap();
+        cloud.finish(CODE).await.unwrap();
+        cloud
+            .catalog(filters(&[("q", "a shop & more"), ("page", "2")]))
+            .await
+            .unwrap();
+        let save = CatalogAsk::Save { id: "crm".into() };
+        assert_eq!(cloud.catalog(save).await.unwrap()["items"][0]["id"], "crm");
+        cloud
+            .catalog(CatalogAsk::Unsave { id: "crm".into() })
+            .await
+            .unwrap();
+        let used = CatalogAsk::Track {
+            id: "crm".into(),
+            used: true,
+        };
+        cloud.catalog(used).await.unwrap();
+        let gone = CatalogAsk::Save { id: "gone".into() };
+        assert_eq!(
+            cloud.catalog(gone).await.unwrap_err().to_string(),
+            "No such template."
+        );
+        // An id that would change the address never leaves the computer.
+        let odd = CatalogAsk::Unsave {
+            id: "../../user/auth".into(),
+        };
+        assert!(cloud.catalog(odd).await.is_err());
+
+        let asked = asked.await.unwrap();
+        assert!(asked[0].starts_with("GET /api/v1/app/catalog/templates?sort=newest "));
+        assert!(!asked[0].to_lowercase().contains("authorization"));
+        assert!(
+            asked[2].starts_with("GET /api/v1/app/catalog/templates?page=2&q=a+shop+%26+more ")
+        );
+        assert!(asked[2].contains("Bearer T1"));
+        assert!(asked[3].starts_with("POST /api/v1/app/catalog/favorites "));
+        assert!(asked[3].contains(r#""id":"crm""#) && asked[3].contains(r#""kind":"template""#));
+        assert!(asked[4].starts_with("DELETE /api/v1/app/catalog/favorites/template/crm "));
+        assert!(asked[5].contains(r#""action":"use""#));
+        assert_eq!(asked.len(), 7);
     }
 
     #[tokio::test]

@@ -86,7 +86,6 @@ async fn pick_folder(window: WebviewWindow) -> Option<String> {
 async fn open_website(core: State<'_, Core>, page: String) -> Result<(), ErrorInfo> {
     let address = match &*page {
         "signup" => "https://aakaario.com/signup".into(),
-        "templates" => "https://aakaario.com/templates".into(),
         "gallery" => "https://aakaario.com/gallery".into(),
         "deployer" => "https://aakaario.com/deployer".into(),
         "maintenance" => "https://aakaario.com/maintenance".into(),

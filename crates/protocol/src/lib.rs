@@ -68,6 +68,11 @@ pub enum Request {
     Blueprint {
         description: String,
     },
+    /// The catalog of templates on the server. The answer is the server's JSON. What belongs to
+    /// the person's account fails with `signed_out` when nobody is signed in.
+    Catalog {
+        ask: CatalogAsk,
+    },
     /// Paths in a project are relative to its folder, with `/` between names. One level.
     ListFolder {
         project: u32,
@@ -205,6 +210,8 @@ pub struct Commands {
     pub credits: f64,
     #[ts(type = "unknown")]
     pub blueprint: serde_json::Value,
+    #[ts(type = "unknown")]
+    pub catalog: serde_json::Value,
     pub list_folder: Vec<Entry>,
     pub read_file: FileText,
     pub write_file: String,
@@ -391,6 +398,31 @@ pub struct LineMatch {
 pub enum Account {
     SignedOut,
     SignedIn { email: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum CatalogAsk {
+    /// A page of templates. The filters are those of the website: `q`, `category`, `style`,
+    /// `framework`, `tier`, `device`, `sort`, `page`, `page_size`. Others are left out.
+    Templates {
+        filters: std::collections::BTreeMap<String, String>,
+    },
+    /// The templates the person saved.
+    Favorites,
+    Save {
+        id: String,
+    },
+    Unsave {
+        id: String,
+    },
+    /// The templates the person looked at or used, newest first.
+    Recent,
+    /// Tells the catalog that the person looked at a template or used it.
+    Track {
+        id: String,
+        used: bool,
+    },
 }
 
 /// Who is signed in: when the stream starts, and after every change.

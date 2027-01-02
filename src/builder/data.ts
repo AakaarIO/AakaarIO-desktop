@@ -102,10 +102,7 @@ const SECTIONS: [string, RegExp][] = [
   ["Articles", /blog|article|post/],
   ["Team", /team|practitioner|chef|author bio|about me/],
   ["Charts & tables", /dashboard|chart|table|data/],
-  [
-    "Contact / booking form",
-    /contact|form|booking|reservation|scheduling|appointment/,
-  ],
+  ["Contact / booking form", /contact|form|booking|reservation|scheduling|appointment/],
   ["Newsletter sign-up", /newsletter|subscription|subscribe/],
   ["Menu", /\bmenu\b/],
   ["Call to action", /footer|call-to-action|\bcta\b/],
@@ -113,9 +110,7 @@ const SECTIONS: [string, RegExp][] = [
 
 export function sectionsOf(text: string) {
   const lower = text.toLowerCase();
-  return SECTIONS.filter(([, words]) => words.test(lower)).map(
-    ([name]) => name,
-  );
+  return SECTIONS.filter(([, words]) => words.test(lower)).map(([name]) => name);
 }
 
 const DETAIL = [
