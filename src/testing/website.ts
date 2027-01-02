@@ -28,9 +28,10 @@ export class Website {
   /** What the Blueprint agent was asked, and what it answers. */
   described: string[] = [];
   blueprint: [number, object] = [200, { blueprint: BLUEPRINT, metadata: {} }];
-  /** The ids of the saved templates, and what the catalog was told of. */
+  /** The ids of the saved templates and assets, and what the catalog was told of. */
   saved: string[] = [];
-  events: { id: string; action: string }[] = [];
+  savedAssets: string[] = [];
+  events: { kind?: string; id: string; action: string }[] = [];
   private server?: Server;
 
   async start() {
@@ -75,13 +76,46 @@ export class Website {
         },
       ];
     }
+    if (path === "assets") {
+      const q = (searchParams.get("q") ?? "").toLowerCase();
+      const only = searchParams.get("ids")?.split(",");
+      const fits = (one: (typeof ASSETS)[number]) =>
+        one.name.toLowerCase().includes(q) &&
+        (["category", "collection"] as const).every(
+          (key) => !searchParams.get(key) || one[key] === searchParams.get(key),
+        ) &&
+        (!only || only.includes(one.id));
+      const items = ASSETS.filter(fits);
+      const category: Record<string, number> = {};
+      for (const one of items) category[one.category] = (category[one.category] ?? 0) + 1;
+      return [
+        200,
+        {
+          items,
+          total: items.length,
+          page: 1,
+          pages: 1,
+          catalog_size: ASSETS.length,
+          facets: { category, tier: { free: items.length } },
+        },
+      ];
+    }
+    if (path === "facets") return [200, { asset_categories: ["Navigation", "Icons"] }];
     if (authorization !== "Bearer T1") return [401, {}];
     const favorites = () => ({
-      items: this.saved.map((id) => ({ kind: "template", id })),
+      items: [
+        ...this.saved.map((id) => ({ kind: "template", id })),
+        ...this.savedAssets.map((id) => ({ kind: "asset", id })),
+      ],
     });
     if (path === "favorites" && method === "GET") return [200, favorites()];
     if (path === "favorites" && method === "POST") {
-      this.saved.unshift(JSON.parse(body).id);
+      const { kind, id } = JSON.parse(body);
+      (kind === "asset" ? this.savedAssets : this.saved).unshift(id);
+      return [200, favorites()];
+    }
+    if (path.startsWith("favorites/asset/") && method === "DELETE") {
+      this.savedAssets = this.savedAssets.filter((id) => id !== path.split("/")[2]);
       return [200, favorites()];
     }
     if (path.startsWith("favorites/template/") && method === "DELETE") {
@@ -94,7 +128,8 @@ export class Website {
     }
     if (path === "recent") {
       const at = new Date().toISOString();
-      return [200, { items: this.events.map((event) => ({ ...event, at })) }];
+      const seen = this.events.filter((event) => event.kind === "template");
+      return [200, { items: seen.map((event) => ({ ...event, at })) }];
     }
     return [404, {}];
   }
@@ -182,8 +217,51 @@ const TEMPLATES = [
   card("folio", "Designer Portfolio", "Portfolios", "portfolio", "frontend"),
 ];
 
+const piece = (id: string, name: string, category: string, collection: string, source: string) => ({
+  id,
+  kind: "asset",
+  asset_kind: source.startsWith("<svg") ? "visual" : "component",
+  name,
+  category,
+  collection,
+  style: "Glass",
+  tier: "free",
+  description: `${name}, ready to use.`,
+  frameworks: source.startsWith("<svg") ? [] : ["React", "Tailwind"],
+  devices: ["mobile"],
+  tags: ["original"],
+  dependencies: [],
+  license: "AakaarIO Asset Licence",
+  version: "1.0.0",
+  uses: 0,
+  source,
+  source_lang: source.startsWith("<svg") ? "svg" : "jsx",
+  docs: source.startsWith("<svg") ? "" : "Put it at the bottom of a screen.",
+  file_name: "components/TabBar.jsx",
+});
+
+/** A few assets in the shape of the server's, with their code. */
+const ASSETS = [
+  piece(
+    "tab-bar",
+    "Glass Tab Bar",
+    "Navigation",
+    "ios",
+    'import { useState } from "react";\n\nexport default function TabBar() {\n  return <nav>Home</nav>;\n}\n',
+  ),
+  piece(
+    "spark",
+    "Spark Icon",
+    "Icons",
+    "visual",
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M4 0v8"/></svg>',
+  ),
+];
+
 /** Signs in as the stand-in website's only account. */
 export async function signIn(page: Page) {
   await openBrowser(page);
   await giveCode(page, CODE);
+  // The first page after signing in is loaded then, which takes longest the first time.
+  await page.getByLabel("Account menu").waitFor({ timeout: 20_000 });
 }

@@ -17,6 +17,7 @@ import { Workspace } from "./window/Workspace";
 // With its motion and the website's styles it is as large as the rest of the window, and only
 // someone who is signed in sees it.
 const Builder = lazy(() => import("./builder/Builder").then((page) => ({ default: page.Builder })));
+const Gallery = lazy(() => import("./gallery/Gallery").then((page) => ({ default: page.Gallery })));
 const Templates = lazy(() =>
   import("./templates/Templates").then((page) => ({ default: page.Templates })),
 );
@@ -53,7 +54,9 @@ export function App() {
   const local = useAccount((state) => state.local);
   const page = usePage((state) => state.page);
   const first = signedIn ? (
-    <Suspense fallback={null}>{page === "templates" ? <Templates /> : <Builder />}</Suspense>
+    <Suspense fallback={null}>
+      {page === "templates" ? <Templates /> : page === "gallery" ? <Gallery /> : <Builder />}
+    </Suspense>
   ) : local ? (
     <Welcome />
   ) : (

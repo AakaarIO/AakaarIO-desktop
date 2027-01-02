@@ -31,7 +31,7 @@ const PAGES: {
 }[] = [
   { label: "Build", Icon: Code2, page: "build" },
   { label: "Templates", Icon: FileText, page: "templates" },
-  { label: "Gallery", Icon: Image, web: "gallery" },
+  { label: "Gallery", Icon: Image, page: "gallery" },
   { label: "Deploy", Icon: Cloud, web: "deployer" },
   { label: "Maintain", Icon: Wrench, web: "maintenance" },
 ];

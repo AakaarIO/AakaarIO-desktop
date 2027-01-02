@@ -400,6 +400,23 @@ pub enum Account {
     SignedIn { email: String },
 }
 
+/// What the catalog holds: whole apps to start from, and pieces for an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogKind {
+    Template,
+    Asset,
+}
+
+/// What a person did with something of the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogUse {
+    View,
+    Use,
+    Copy,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum CatalogAsk {
@@ -408,20 +425,34 @@ pub enum CatalogAsk {
     Templates {
         filters: std::collections::BTreeMap<String, String>,
     },
-    /// The templates the person saved.
+    /// A page of the Gallery's assets. The filters are those of templates, and `collection`,
+    /// `kind`, `ids`, and `source` to have the code of each with it.
+    Assets {
+        filters: std::collections::BTreeMap<String, String>,
+    },
+    /// One asset, with its code.
+    Asset {
+        id: String,
+    },
+    /// The words the catalog can be filtered by.
+    Facets,
+    /// What the person saved, of both kinds.
     Favorites,
     Save {
+        kind: CatalogKind,
         id: String,
     },
     Unsave {
+        kind: CatalogKind,
         id: String,
     },
     /// The templates the person looked at or used, newest first.
     Recent,
-    /// Tells the catalog that the person looked at a template or used it.
+    /// Tells the catalog what the person did with a template or an asset.
     Track {
+        kind: CatalogKind,
         id: String,
-        used: bool,
+        action: CatalogUse,
     },
 }
 

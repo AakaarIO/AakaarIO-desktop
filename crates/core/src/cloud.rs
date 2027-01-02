@@ -2,10 +2,11 @@
 //! happens on the website, in the person's browser. The app never sees a password, and the UI
 //! never sees the token; only the core talks to the server.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use aakaar_protocol::{Account, AccountNews, CatalogAsk};
+use aakaar_protocol::{Account, AccountNews, CatalogAsk, CatalogKind, CatalogUse};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
@@ -219,7 +220,11 @@ impl Cloud {
 
     /// The templates of the website, and what the person did with them.
     pub async fn catalog(&self, ask: CatalogAsk) -> Result<Value, Error> {
-        const FILTERS: [&str; 9] = [
+        const FILTERS: [&str; 13] = [
+            "collection",
+            "kind",
+            "source",
+            "ids",
             "q",
             "category",
             "style",
@@ -235,31 +240,43 @@ impl Cloud {
             let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
             let fits = (1..=100).contains(&id.len()) && id.chars().all(plain);
             fits.then_some(id)
-                .ok_or_else(|| Error::Cloud("That is not a template of the catalog.".into()))
+                .ok_or_else(|| Error::Cloud("That is not in the catalog.".into()))
         };
         let get = |path: &str| self.client().get(self.url(path));
-        let template = |id: &str| json!({ "kind": "template", "id": id });
+        let named = |kind: CatalogKind| match kind {
+            CatalogKind::Template => "template",
+            CatalogKind::Asset => "asset",
+        };
+        let page = |path: &str, filters: BTreeMap<String, String>| {
+            let filters: Vec<_> = filters
+                .into_iter()
+                .filter(|(key, value)| FILTERS.contains(&&**key) && !value.is_empty())
+                .collect();
+            get(path).query(&filters)
+        };
         let (request, open) = match ask {
-            CatalogAsk::Templates { filters } => {
-                let filters = filters.into_iter();
-                let filters: Vec<_> = filters
-                    .filter(|(key, value)| FILTERS.contains(&&**key) && !value.is_empty())
-                    .collect();
-                (get("catalog/templates").query(&filters), true)
-            }
+            CatalogAsk::Templates { filters } => (page("catalog/templates", filters), true),
+            CatalogAsk::Assets { filters } => (page("catalog/assets", filters), true),
+            CatalogAsk::Asset { id } => (get(&format!("catalog/assets/{}", checked(id)?)), true),
+            CatalogAsk::Facets => (get("catalog/facets"), true),
             CatalogAsk::Favorites => (get("catalog/favorites"), false),
             CatalogAsk::Recent => (get("catalog/recent?kind=template"), false),
-            CatalogAsk::Save { id } => {
+            CatalogAsk::Save { kind, id } => {
                 let save = self.client().post(self.url("catalog/favorites"));
-                (save.json(&template(&checked(id)?)), false)
+                let item = json!({ "kind": named(kind), "id": checked(id)? });
+                (save.json(&item), false)
             }
-            CatalogAsk::Unsave { id } => {
-                let path = format!("catalog/favorites/template/{}", checked(id)?);
+            CatalogAsk::Unsave { kind, id } => {
+                let path = format!("catalog/favorites/{}/{}", named(kind), checked(id)?);
                 (self.client().delete(self.url(&path)), false)
             }
-            CatalogAsk::Track { id, used } => {
-                let mut event = template(&checked(id)?);
-                event["action"] = json!(if used { "use" } else { "view" });
+            CatalogAsk::Track { kind, id, action } => {
+                let action = match action {
+                    CatalogUse::View => "view",
+                    CatalogUse::Use => "use",
+                    CatalogUse::Copy => "copy",
+                };
+                let event = json!({ "kind": named(kind), "id": checked(id)?, "action": action });
                 let track = self.client().post(self.url("catalog/events"));
                 (track.json(&event), false)
             }
@@ -620,6 +637,13 @@ mod tests {
             (200, r#"{"items":[]}"#),
             (200, r#"{"ok":true}"#),
             (404, r#"{"error":{"message":"No such template."}}"#),
+            (
+                200,
+                r#"{"items":[{"id":"tab-bar","source":"x"}],"total":1}"#,
+            ),
+            (200, r#"{"id":"tab-bar","source":"x"}"#),
+            (200, r#"{"items":[{"kind":"asset","id":"tab-bar"}]}"#),
+            (200, r#"{"ok":true}"#),
         ])
         .await;
         let filters = |pairs: &[(&str, &str)]| CatalogAsk::Templates {
@@ -643,27 +667,57 @@ mod tests {
             .catalog(filters(&[("q", "a shop & more"), ("page", "2")]))
             .await
             .unwrap();
-        let save = CatalogAsk::Save { id: "crm".into() };
-        assert_eq!(cloud.catalog(save).await.unwrap()["items"][0]["id"], "crm");
+        let template = CatalogKind::Template;
+        let save = |id: &str| CatalogAsk::Save {
+            kind: template,
+            id: id.into(),
+        };
+        let saved = cloud.catalog(save("crm")).await.unwrap();
+        assert_eq!(saved["items"][0]["id"], "crm");
+        let unsave = |kind, id: &str| CatalogAsk::Unsave {
+            kind,
+            id: id.into(),
+        };
+        cloud.catalog(unsave(template, "crm")).await.unwrap();
+        let track = |kind, action| CatalogAsk::Track {
+            kind,
+            id: "crm".into(),
+            action,
+        };
         cloud
-            .catalog(CatalogAsk::Unsave { id: "crm".into() })
+            .catalog(track(template, CatalogUse::Use))
             .await
             .unwrap();
-        let used = CatalogAsk::Track {
-            id: "crm".into(),
-            used: true,
-        };
-        cloud.catalog(used).await.unwrap();
-        let gone = CatalogAsk::Save { id: "gone".into() };
+        let gone = save("gone");
         assert_eq!(
             cloud.catalog(gone).await.unwrap_err().to_string(),
             "No such template."
         );
         // An id that would change the address never leaves the computer.
-        let odd = CatalogAsk::Unsave {
-            id: "../../user/auth".into(),
+        let odd = unsave(template, "../../user/auth");
+        assert!(cloud.catalog(odd).await.is_err());
+        let odd = CatalogAsk::Asset {
+            id: "a/../../user".into(),
         };
         assert!(cloud.catalog(odd).await.is_err());
+
+        // The Gallery's assets: the same catalog, another kind.
+        let assets = CatalogAsk::Assets {
+            filters: [("collection", "ios"), ("source", "1"), ("evil", "1")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into(),
+        };
+        assert_eq!(
+            cloud.catalog(assets).await.unwrap()["items"][0]["source"],
+            "x"
+        );
+        let one = CatalogAsk::Asset {
+            id: "tab-bar".into(),
+        };
+        assert_eq!(cloud.catalog(one).await.unwrap()["source"], "x");
+        let asset = CatalogKind::Asset;
+        cloud.catalog(unsave(asset, "tab-bar")).await.unwrap();
+        cloud.catalog(track(asset, CatalogUse::Copy)).await.unwrap();
 
         let asked = asked.await.unwrap();
         assert!(asked[0].starts_with("GET /api/v1/app/catalog/templates?sort=newest "));
@@ -676,7 +730,13 @@ mod tests {
         assert!(asked[3].contains(r#""id":"crm""#) && asked[3].contains(r#""kind":"template""#));
         assert!(asked[4].starts_with("DELETE /api/v1/app/catalog/favorites/template/crm "));
         assert!(asked[5].contains(r#""action":"use""#));
-        assert_eq!(asked.len(), 7);
+        assert!(asked[7].starts_with("GET /api/v1/app/catalog/assets?collection=ios&source=1 "));
+        assert!(asked[8].starts_with("GET /api/v1/app/catalog/assets/tab-bar "));
+        assert!(asked[9].starts_with("DELETE /api/v1/app/catalog/favorites/asset/tab-bar "));
+        assert!(
+            asked[10].contains(r#""kind":"asset""#) && asked[10].contains(r#""action":"copy""#)
+        );
+        assert_eq!(asked.len(), 11);
     }
 
     #[tokio::test]

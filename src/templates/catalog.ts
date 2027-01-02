@@ -32,12 +32,12 @@ export interface Listing {
   size: number;
 }
 
-type Json = Record<string, unknown>;
-const text = (value: unknown) => (typeof value === "string" ? value : "");
-const texts = (value: unknown) =>
+export type Json = Record<string, unknown>;
+export const text = (value: unknown) => (typeof value === "string" ? value : "");
+export const texts = (value: unknown) =>
   Array.isArray(value) ? value.filter((one) => typeof one === "string") : [];
-const count = (value: unknown) => (typeof value === "number" ? value : 0);
-const items = (answer: unknown) => {
+export const count = (value: unknown) => (typeof value === "number" ? value : 0);
+export const items = (answer: unknown) => {
   const list = (answer as Json | null)?.items;
   return Array.isArray(list) ? (list as Json[]) : [];
 };
@@ -65,7 +65,7 @@ function template(from: Json): Template {
   };
 }
 
-const ask = (ask: CatalogAsk) => core.call({ cmd: "catalog", ask });
+export const ask = (ask: CatalogAsk) => core.call({ cmd: "catalog", ask });
 
 export async function templates(filters: Record<string, string | number>): Promise<Listing> {
   const all = Object.entries(filters).map(([key, value]) => [key, String(value)]);
@@ -93,7 +93,7 @@ const ids = (answer: unknown) =>
 export const favorites = async () => ids(await ask({ what: "favorites" }));
 /** Saves it, or takes it out. Returns what is saved after that. */
 export const setSaved = async (id: string, saved: boolean) =>
-  ids(await ask({ what: saved ? "save" : "unsave", id }));
+  ids(await ask({ what: saved ? "save" : "unsave", kind: "template", id }));
 
 export interface Seen {
   id: string;
@@ -110,7 +110,7 @@ export const recent = async (): Promise<Seen[]> =>
 
 /** Tells the catalog of a look or a use. It never holds up what the person does. */
 export const track = (id: string, used: boolean) =>
-  void ask({ what: "track", id, used }).catch(() => {});
+  void ask({ what: "track", kind: "template", id, action: used ? "use" : "view" }).catch(() => {});
 
 /** What the template makes, as BuildIO names it. */
 export const modeOf = (one: Template): Mode | undefined =>

@@ -20,11 +20,17 @@ export const pickFolder = isTauri() ? pickInApp : undefined;
 /** Opens a page of aakaario.com outside the app. */
 export const openWebsite = isTauri()
   ? openInApp
-  : async (page: WebPage) => {
+  : async (page: WebPage, item = "") => {
+      const path =
+        page === "orion"
+          ? "workspace/crm"
+          : page === "asset"
+            ? `gallery?asset=${encodeURIComponent(item)}`
+            : page;
       const address =
         page === "connect"
           ? await core.call({ cmd: "begin_sign_in" })
-          : `https://aakaario.com/${page === "orion" ? "workspace/crm" : page}`;
+          : `https://aakaario.com/${path}`;
       window.open(address, "_blank", "noopener");
     };
 

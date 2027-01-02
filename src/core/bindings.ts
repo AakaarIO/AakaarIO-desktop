@@ -98,7 +98,11 @@ export type AccountNews = { account: Account,
  */
 problem: string | null, };
 
-export type CatalogAsk = { "what": "templates", filters: { [key in string]: string }, } | { "what": "favorites" } | { "what": "save", id: string, } | { "what": "unsave", id: string, } | { "what": "recent" } | { "what": "track", id: string, used: boolean, };
+export type CatalogAsk = { "what": "templates", filters: { [key in string]: string }, } | { "what": "assets", filters: { [key in string]: string }, } | { "what": "asset", id: string, } | { "what": "facets" } | { "what": "favorites" } | { "what": "save", kind: CatalogKind, id: string, } | { "what": "unsave", kind: CatalogKind, id: string, } | { "what": "recent" } | { "what": "track", kind: CatalogKind, id: string, action: CatalogUse, };
+
+export type CatalogKind = "template" | "asset";
+
+export type CatalogUse = "view" | "use" | "copy";
 
 export type RunState = { "state": "idle" } | { "state": "starting" } | { "state": "running", address: string, } | { "state": "stopped" } | { "state": "failed", message: string, };
 
